@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createApp } from '../app.ts';
-import { hashPassword } from '../auth.ts';
+import { hashPassword, verifyPassword } from '../auth.ts';
 import { ServerConfig, loadConfig } from '../config.ts';
 import {
   calculateRideFareFromTariff,
@@ -15,11 +15,13 @@ import {
   sanitizePlainText,
 } from '../domain.ts';
 import { MemoryRepository } from '../repositories/memoryRepository.ts';
+import { syncConfiguredEnvAdmins } from '../seedAdmins.ts';
 import {
   createOrderSchema,
   driverApplicationSchema,
   registerSchema,
 } from '../validation.ts';
+import { PRIMARY_SUPER_ADMIN_EMAIL } from '../types.ts';
 
 // Minimal valid 1x1 transparent PNG buffer for upload tests
 const TINY_PNG_BASE64 =
@@ -178,7 +180,7 @@ test('Validation rejects coordinates outside Indonesia, sanitizes control chars,
       ktp: { url: '/uploads/ktp.png', fileName: 'ktp.png', mimeType: 'image/png', sizeBytes: 1200 },
       sim: { url: '/uploads/sim.png', fileName: 'sim.png', mimeType: 'image/png', sizeBytes: 1200 },
       stnk: { url: '/uploads/stnk.png', fileName: 'stnk.png', mimeType: 'image/png', sizeBytes: 1200 },
-      kendaraan: { url: '/uploads/kendaraan.png', fileName: 'kendaraan.png', mimeType: 'image/png', sizeBytes: 1200 },
+      skck: { url: '/uploads/skck.png', fileName: 'skck.png', mimeType: 'image/png', sizeBytes: 1200 },
     },
   });
   assert.equal(badSampleDoc.success, false);
@@ -510,7 +512,7 @@ test('Driver/Kurir registration requires valid Indonesian HP, unique email, stro
     const adminToken = adminLogin.json.token as string;
 
     // 1. Real file uploads for 5 required docs
-    const uploadKeys = ['fotoDiri', 'ktp', 'sim', 'stnk', 'kendaraan'] as const;
+    const uploadKeys = ['fotoDiri', 'ktp', 'sim', 'stnk', 'skck'] as const;
     const docs: Record<string, any> = {};
     for (const key of uploadKeys) {
       const up = await uploadPng('/api/uploads/driver-doc', `${key}.png`);
@@ -648,6 +650,29 @@ test('Driver/Kurir registration requires valid Indonesian HP, unique email, stro
       },
     });
     assert.equal(dupReg.status, 409);
+
+    const directDriver = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'driver.without.application@kamojek.test',
+        password: 'DirectDriverPass!9',
+        fullName: 'Driver Belum Verifikasi',
+        role: 'driver',
+        vehicleType: 'motor',
+        vehicleModel: 'Honda Beat',
+        plateNumber: 'B 0000 TST',
+        city: 'Bandung',
+      },
+    });
+    assert.equal(directDriver.status, 201);
+    const directDriverLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: 'driver.without.application@kamojek.test',
+        password: 'DirectDriverPass!9',
+      },
+    });
+    assert.equal(directDriverLogin.status, 403);
 
     // 5. Pending driver login blocked (403) until Admin approves
     const pendingLogin = await api('/api/auth/login', {
@@ -1224,6 +1249,168 @@ test('Wallet deposit webhook enforces secret header and credits balance only onc
       webhookSecret: secret,
       configured: true,
     },
+  });
+
+  test('Admin team persists hashed credentials, protects the primary admin, and authenticates created admins', async () => {
+    const { repo, api, close } = await startTestServer();
+    try {
+      const { user: primary } = await repo.createUser({
+        email: PRIMARY_SUPER_ADMIN_EMAIL,
+        fullName: 'Admin Utama',
+        passwordHash: await hashPassword('PrimaryAdminPass!21'),
+        role: 'admin',
+        adminRole: 'Super Admin',
+      });
+
+      assert.equal(
+        (await api('/api/admin/team', { method: 'GET' })).status,
+        401,
+        'team endpoint requires an authenticated admin'
+      );
+      const primaryLogin = await api('/api/admin/login', {
+        method: 'POST',
+        body: { email: PRIMARY_SUPER_ADMIN_EMAIL, password: 'PrimaryAdminPass!21' },
+      });
+      assert.equal(primaryLogin.status, 200);
+      assert.equal(primaryLogin.json.user.admin_role, 'Super Admin');
+      assert.equal(primaryLogin.json.user.password_hash, undefined);
+      const primaryToken = primaryLogin.json.token as string;
+
+      const shortPassword = await api('/api/admin/team', {
+        method: 'POST',
+        token: primaryToken,
+        body: {
+          fullName: 'Admin Kedua',
+          email: 'admin.kedua@kamojek.test',
+          password: 'short',
+          adminRole: 'Admin Operasional',
+        },
+      });
+      assert.equal(shortPassword.status, 400);
+
+      const created = await api('/api/admin/team', {
+        method: 'POST',
+        token: primaryToken,
+        body: {
+          fullName: 'Admin Kedua',
+          email: 'admin.kedua@kamojek.test',
+          password: 'NewAdminPass!28',
+          adminRole: 'Admin Keuangan',
+        },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.json.admin.admin_role, 'Admin Keuangan');
+      assert.equal(created.json.admin.password_hash, undefined);
+      assert.equal(created.json.admin.password, undefined);
+
+      const createdRecord = await repo.findUserByEmail('admin.kedua@kamojek.test');
+      assert.ok(createdRecord);
+      assert.notEqual(createdRecord.password_hash, 'NewAdminPass!28');
+      assert.equal(await verifyPassword('NewAdminPass!28', createdRecord.password_hash), true);
+
+      const secondaryLogin = await api('/api/admin/login', {
+        method: 'POST',
+        body: { email: createdRecord.email, password: 'NewAdminPass!28' },
+      });
+      assert.equal(secondaryLogin.status, 200);
+      const secondaryToken = secondaryLogin.json.token as string;
+      const secondaryTeam = await api('/api/admin/team', { token: secondaryToken });
+      assert.equal(secondaryTeam.status, 200);
+      assert.equal(secondaryTeam.json.admins.length, 3);
+
+      const deniedCreation = await api('/api/admin/team', {
+        method: 'POST',
+        token: secondaryToken,
+        body: {
+          fullName: 'Admin Ketiga',
+          email: 'admin.ketiga@kamojek.test',
+          password: 'AnotherAdminPass!29',
+          adminRole: 'Admin Support',
+        },
+      });
+      assert.equal(deniedCreation.status, 403);
+
+      const primaryRoleChange = await api(`/api/admin/team/${primary.id}`, {
+        method: 'PATCH',
+        token: primaryToken,
+        body: { adminRole: 'Admin Support' },
+      });
+      assert.equal(primaryRoleChange.status, 403);
+
+      const disabled = await api(`/api/admin/team/${createdRecord.id}`, {
+        method: 'PATCH',
+        token: primaryToken,
+        body: { isActive: false },
+      });
+      assert.equal(disabled.status, 200);
+      assert.equal(
+        (await api('/api/admin/login', {
+          method: 'POST',
+          body: { email: createdRecord.email, password: 'NewAdminPass!28' },
+        })).status,
+        401
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  test('Environment admin seeding is idempotent and supports both admin slots plus legacy fallback', async () => {
+    const repo = new MemoryRepository();
+    const env = {
+      ADMIN1_EMAIL: PRIMARY_SUPER_ADMIN_EMAIL,
+      ADMIN1_PASSWORD: 'PrimaryEnvPass!45',
+      ADMIN2_EMAIL: 'jasadesainerkamoj@gmail.com',
+      ADMIN2_PASSWORD: 'SecondaryEnvPass!46',
+    };
+
+    await syncConfiguredEnvAdmins(repo, env);
+    const firstAdmin = await repo.findUserByEmail(PRIMARY_SUPER_ADMIN_EMAIL);
+    const secondAdmin = await repo.findUserByEmail('jasadesainerkamoj@gmail.com');
+    assert.ok(firstAdmin);
+    assert.ok(secondAdmin);
+    assert.equal(firstAdmin.admin_role, 'Super Admin');
+    assert.equal(await verifyPassword('PrimaryEnvPass!45', firstAdmin.password_hash), true);
+    assert.equal(await verifyPassword('SecondaryEnvPass!46', secondAdmin.password_hash), true);
+    assert.equal((await repo.listAdmins()).length, 2);
+
+    await syncConfiguredEnvAdmins(repo, env);
+    assert.equal((await repo.listAdmins()).length, 2);
+
+    const rotatedEnv = { ...env, ADMIN1_PASSWORD: 'RotatedEnvPass!47' };
+    await syncConfiguredEnvAdmins(repo, rotatedEnv);
+    const rotatedAdmin = await repo.findUserByEmail(PRIMARY_SUPER_ADMIN_EMAIL);
+    assert.ok(rotatedAdmin);
+    assert.equal(await verifyPassword('RotatedEnvPass!47', rotatedAdmin.password_hash), true);
+
+    const legacyRepo = new MemoryRepository();
+    await syncConfiguredEnvAdmins(legacyRepo, {
+      ADMIN_EMAIL: 'legacy.admin@kamojek.test',
+      ADMIN_PASSWORD: 'LegacyEnvPass!48',
+    });
+    const legacyAdmin = await legacyRepo.findUserByEmail('legacy.admin@kamojek.test');
+    assert.ok(legacyAdmin);
+    assert.equal(legacyAdmin.admin_role, 'Super Admin');
+
+    const { repo: loginRepo, api, close } = await startTestServer();
+    try {
+      await syncConfiguredEnvAdmins(loginRepo, env);
+      for (const [email, password] of [
+        [PRIMARY_SUPER_ADMIN_EMAIL, env.ADMIN1_PASSWORD],
+        [env.ADMIN2_EMAIL, env.ADMIN2_PASSWORD],
+      ]) {
+        const login = await api('/api/admin/login', {
+          method: 'POST',
+          body: { email, password },
+        });
+        assert.equal(login.status, 200);
+        assert.equal(login.json.user.email, email);
+        assert.equal(login.json.user.role, 'admin');
+        assert.equal('password_hash' in login.json.user, false);
+      }
+    } finally {
+      await close();
+    }
   });
   const app = createApp({ config, repo, storageMode: 'memory' });
   const server = http.createServer(app);

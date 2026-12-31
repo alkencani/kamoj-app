@@ -13,7 +13,7 @@ import {
   ShieldAlert,
   Sun,
 } from 'lucide-react';
-import { AdminDriver, DriverApplication } from '../types';
+import { AdminDriver } from '../types';
 import { AppTheme } from '../hooks/useTheme';
 import {
   detectBackendAvailable,
@@ -24,8 +24,6 @@ import {
 } from '../lib/api';
 
 interface DriverLoginGateProps {
-  drivers: AdminDriver[];
-  driverApplications: DriverApplication[];
   activeCityLabel: string;
   theme: AppTheme;
   onToggleTheme: () => void;
@@ -34,8 +32,6 @@ interface DriverLoginGateProps {
 }
 
 export function DriverLoginGate({
-  drivers,
-  driverApplications,
   activeCityLabel,
   theme,
   onToggleTheme,
@@ -68,50 +64,16 @@ export function DriverLoginGate({
     };
   }, []);
 
-  const registeredDrivers = React.useMemo(() => {
-    const map = new Map<string, AdminDriver>();
-    for (const d of drivers) {
-      const e = (d.email || '').trim().toLowerCase();
-      if (e) {
-        map.set(e, d);
-      }
-    }
-    for (const app of driverApplications) {
-      if (app.status !== 'disetujui') continue;
-      const e = (app.email || '').trim().toLowerCase();
-      if (!e || map.has(e)) continue;
-      const serviceText =
-        app.serviceType === 'mobil' ? 'Mobil' : app.serviceType === 'kurir' ? 'Kurir' : 'Motor';
-      map.set(e, {
-        id: `drv-app-${app.id}`,
-        name: app.fullName,
-        email: app.email,
-        vehicle: `${app.vehicleModel} (${serviceText})`,
-        plate: app.plateNumber,
-        rating: 4.95,
-        city: app.city,
-        phone: app.phone,
-        status: 'online',
-        isSample: true,
-      });
-    }
-    return Array.from(map.entries()).map(([normalizedEmail, driver]) => ({
-      email: normalizedEmail,
-      driver,
-    }));
-  }, [drivers, driverApplications]);
-
   const handleSubmitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const normalizedEmail = email.trim().toLowerCase();
-    const trimmedPassword = password.trim();
 
     if (!normalizedEmail || !normalizedEmail.includes('@')) {
       setErrorMsg('Masukkan email Driver/Kurir terdaftar yang valid.');
       return;
     }
-    if (trimmedPassword.length < 6) {
-      setErrorMsg('Kata sandi Driver/Kurir minimal 6 karakter.');
+    if (password.length < 8) {
+      setErrorMsg('Kata sandi Driver/Kurir minimal 8 karakter.');
       return;
     }
 
@@ -119,67 +81,39 @@ export function DriverLoginGate({
     setSuccessMsg('');
 
     const hasBackend = backendReady || (await detectBackendAvailable());
-    if (hasBackend) {
-      setBusy(true);
-      try {
-        const res = await kamojekApi.login(normalizedEmail, trimmedPassword);
-        if (res.user.role !== 'driver' && res.user.role !== 'admin') {
-          setErrorMsg('Akun ini bukan akun Driver atau Kurir terdaftar.');
-          setBusy(false);
-          return;
-        }
-        setAuthToken(res.token);
-        const dp = res.driverProfile;
-        const matched = registeredDrivers.find((r) => r.email === normalizedEmail)?.driver;
-        setPassword('');
-        onAuthenticated(
-          matched || {
-            id: res.user.id,
-            name: res.user.full_name || res.user.email,
-            email: res.user.email,
-            vehicle: dp
-              ? `${dp.vehicle_model} (${dp.vehicle_type.toUpperCase()})`
-              : 'Kendaraan Mitra Terdaftar',
-            plate: dp?.plate_number || '-',
-            rating: dp?.rating_avg || 5.0,
-            city: dp?.city || activeCityLabel,
-            phone: res.user.phone || '-',
-            status: dp?.status || 'online',
-            isSample: true,
-          }
-        );
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Login Driver/Kurir gagal.');
-      } finally {
-        setBusy(false);
+    if (!hasBackend) {
+      setErrorMsg('Server backend belum terhubung. Login Driver/Kurir memerlukan akun yang sudah diverifikasi di backend.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await kamojekApi.login(normalizedEmail, password);
+      if (res.user.role !== 'driver' || !res.driverProfile) {
+        setAuthToken(null);
+        setErrorMsg('Akun ini bukan akun Driver/Kurir terdaftar.');
+        return;
       }
-      return;
+      setAuthToken(res.token);
+      const dp = res.driverProfile;
+      setPassword('');
+      onAuthenticated({
+        id: res.user.id,
+        name: res.user.full_name || res.user.email,
+        email: res.user.email,
+        vehicle: `${dp.vehicle_model} (${dp.vehicle_type.toUpperCase()})`,
+        plate: dp.plate_number,
+        rating: dp.rating_avg || 5.0,
+        city: dp.city || activeCityLabel,
+        phone: res.user.phone || '-',
+        status: dp.status || 'offline',
+        isSample: false,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Login Driver/Kurir gagal.');
+    } finally {
+      setBusy(false);
     }
-
-    // Offline fallback mode when backend server is unreachable
-    const pendingMatch = driverApplications.find(
-      (a) => a.email.trim().toLowerCase() === normalizedEmail && a.status !== 'disetujui'
-    );
-    if (pendingMatch) {
-      setErrorMsg(
-        pendingMatch.status === 'ditolak'
-          ? 'Pendaftaran email Driver/Kurir ini ditolak admin.'
-          : 'Akun Driver/Kurir masih Menunggu Verifikasi Admin sebelum dapat masuk.'
-      );
-      return;
-    }
-
-    const match = registeredDrivers.find((r) => r.email === normalizedEmail);
-    if (!match) {
-      setErrorMsg(
-        'Email Driver/Kurir tidak terdaftar atau belum disetujui Admin.'
-      );
-      return;
-    }
-
-    setPassword('');
-    setShowPassword(false);
-    onAuthenticated(match.driver);
   };
 
   const handleRequestReset = async (e: React.FormEvent) => {
@@ -303,11 +237,6 @@ export function DriverLoginGate({
                       ? 'Lupa Kata Sandi Mitra'
                       : 'Atur Kata Sandi Baru'}
                 </h1>
-                {!backendReady && (
-                  <span className="px-2 py-0.5 rounded-md bg-[#2E1417] border border-[#E51E2B]/40 text-[10px] font-extrabold text-[#FF6B74]">
-                    Mode Offline
-                  </span>
-                )}
               </div>
               <p className="text-xs text-white/70 mt-0.5">
                 {viewMode === 'login'
@@ -321,8 +250,8 @@ export function DriverLoginGate({
             <ShieldAlert className="w-4 h-4 text-[#FF6B74] shrink-0 mt-0.5" />
             <p className="text-[11px] text-white/90 leading-relaxed font-medium">
               {backendReady
-                ? 'Terhubung ke server KamOjek: akun diverifikasi di backend & wajib berstatus Disetujui Admin.'
-                : 'Backend belum aktif pada host ini. Gunakan akun mitra lokal yang sudah disetujui Admin.'}
+                ? 'Akun diverifikasi di backend dan harus berstatus Disetujui Admin.'
+                : 'Backend belum aktif. Login Driver/Kurir tidak tersedia sampai server terhubung.'}
             </p>
           </div>
 

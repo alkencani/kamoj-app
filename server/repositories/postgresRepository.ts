@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { haversineKm } from '../domain.ts';
 import {
+  AdminSubRole,
   AuditLogCategory,
   AuditLogRecord,
   CartItemRecord,
@@ -239,8 +240,8 @@ export class PostgresRepository implements DataRepository {
     try {
       await client.query('BEGIN');
       const userRes = await client.query(
-        `INSERT INTO users (email, phone, full_name, password_hash, role)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO users (email, phone, full_name, password_hash, role, admin_role)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *`,
         [
           input.email.toLowerCase(),
@@ -248,6 +249,7 @@ export class PostgresRepository implements DataRepository {
           input.fullName,
           input.passwordHash,
           input.role,
+          input.role === 'admin' ? input.adminRole || 'Admin Operasional' : 'Admin Operasional',
         ]
       );
       const user = userRes.rows[0] as UserRecord;
@@ -309,6 +311,71 @@ export class PostgresRepository implements DataRepository {
         ])
       : await this.pool.query('SELECT * FROM users ORDER BY created_at DESC LIMIT 250');
     return res.rows as UserRecord[];
+  }
+
+  async listAdmins(): Promise<UserRecord[]> {
+    const res = await this.pool.query(
+      `SELECT * FROM users
+       WHERE role = 'admin'
+       ORDER BY created_at ASC`
+    );
+    return res.rows as UserRecord[];
+  }
+
+  async updateAdminMember(
+    id: string,
+    patch: { adminRole?: AdminSubRole; isActive?: boolean }
+  ): Promise<UserRecord | null> {
+    const res = await this.pool.query(
+      `UPDATE users
+       SET admin_role = COALESCE($2, admin_role),
+           is_active = COALESCE($3, is_active),
+           updated_at = NOW()
+       WHERE id = $1 AND role = 'admin'
+       RETURNING *`,
+      [id, patch.adminRole ?? null, patch.isActive ?? null]
+    );
+    return (res.rows[0] as UserRecord) || null;
+  }
+
+  async syncAdminCredential(
+    id: string,
+    patch: {
+      role?: UserRole;
+      adminRole?: AdminSubRole;
+      isActive?: boolean;
+      passwordHash?: string;
+      fullName?: string;
+    }
+  ): Promise<UserRecord | null> {
+    const res = await this.pool.query(
+      `UPDATE users
+       SET role = COALESCE($2, role),
+           admin_role = COALESCE($3, admin_role),
+           is_active = COALESCE($4, is_active),
+           password_hash = COALESCE($5, password_hash),
+           full_name = COALESCE($6, full_name),
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [
+        id,
+        patch.role ?? null,
+        patch.adminRole ?? null,
+        patch.isActive ?? null,
+        patch.passwordHash ?? null,
+        patch.fullName ?? null,
+      ]
+    );
+    return (res.rows[0] as UserRecord) || null;
+  }
+
+  async deleteAdminMember(id: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `DELETE FROM users WHERE id = $1 AND role = 'admin'`,
+      [id]
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
   async adminUpdateUser(

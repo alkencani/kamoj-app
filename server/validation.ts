@@ -343,7 +343,7 @@ export const driverApplicationSchema = z
       ktp: driverDocumentMetaSchema,
       sim: driverDocumentMetaSchema,
       stnk: driverDocumentMetaSchema,
-      kendaraan: driverDocumentMetaSchema,
+      skck: driverDocumentMetaSchema,
     }),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -479,6 +479,32 @@ export const adminUserUpdateSchema = z.object({
   role: z.enum(['customer', 'driver', 'admin']).optional(),
   fullName: safeString(2, 80, 'Nama lengkap').optional(),
 });
+
+export const ADMIN_ROLE_OPTIONS = [
+  'Super Admin',
+  'Admin Operasional',
+  'Admin Keuangan',
+  'Admin Support',
+] as const;
+
+export const createAdminSchema = z.object({
+  fullName: safeString(2, 80, 'Nama admin'),
+  email: z.string().trim().toLowerCase().email('Format email admin tidak valid.').max(120),
+  password: z
+    .string({ message: 'Kata sandi wajib diisi.' })
+    .min(8, 'Kata sandi minimal 8 karakter.')
+    .max(100, 'Kata sandi maksimal 100 karakter.'),
+  adminRole: z.enum(ADMIN_ROLE_OPTIONS, { message: 'Peran admin tidak valid.' }),
+});
+
+export const updateAdminSchema = z
+  .object({
+    adminRole: z.enum(ADMIN_ROLE_OPTIONS, { message: 'Peran admin tidak valid.' }).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((value) => value.adminRole !== undefined || value.isActive !== undefined, {
+    message: 'Minimal satu perubahan (peran atau status aktif) harus dikirim.',
+  });
 
 export const cartAddItemSchema = z.object({
   productId: z.string().uuid('Format productId tidak valid.'),

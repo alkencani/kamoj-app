@@ -8,6 +8,11 @@
  */
 
 export type ApiUserRole = 'customer' | 'driver' | 'admin';
+export type ApiAdminSubRole =
+  | 'Super Admin'
+  | 'Admin Operasional'
+  | 'Admin Keuangan'
+  | 'Admin Support';
 
 export interface ApiUser {
   id: string;
@@ -16,6 +21,7 @@ export interface ApiUser {
   full_name: string;
   avatar_url?: string | null;
   role: ApiUserRole;
+  admin_role?: ApiAdminSubRole | null;
   is_active: boolean;
   created_at: string;
 }
@@ -141,6 +147,17 @@ export interface ApiAdminDriver {
   verified_by_admin: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface ApiAdminMember {
+  id: string;
+  email: string;
+  full_name: string;
+  role: 'admin';
+  admin_role: ApiAdminSubRole;
+  is_active: boolean;
+  created_at: string;
+  is_primary_super_admin: boolean;
 }
 
 export interface ApiDriverDocumentMeta {
@@ -525,6 +542,13 @@ export const kamojekApi = {
     );
   },
 
+  adminLogin(email: string, password: string) {
+    return apiRequest<{ token: string; user: ApiAdminMember }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
   forgotPassword(email: string) {
     return apiRequest<{
       ok: boolean;
@@ -611,7 +635,7 @@ export const kamojekApi = {
     vehicleColor: string;
     plateNumber: string;
     documents: Record<
-      'fotoDiri' | 'ktp' | 'sim' | 'stnk' | 'kendaraan',
+      'fotoDiri' | 'ktp' | 'sim' | 'stnk' | 'skck',
       {
         url: string;
         fileName: string;
@@ -621,7 +645,7 @@ export const kamojekApi = {
     >;
   }) {
     return apiRequest<{
-      application: unknown;
+      application: ApiDriverApplication;
       user: ApiUser;
       driverProfile: ApiDriverProfile;
       verificationStatus: 'menunggu' | 'disetujui' | 'ditolak';
@@ -837,6 +861,38 @@ export const kamojekApi = {
   adminUsers(role?: ApiUserRole) {
     const q = role ? `?role=${encodeURIComponent(role)}` : '';
     return apiRequest<{ users: ApiUser[] }>(`/api/admin/users${q}`, { method: 'GET' });
+  },
+
+  adminTeam() {
+    return apiRequest<{ admins: ApiAdminMember[] }>('/api/admin/team', { method: 'GET' });
+  },
+
+  createAdminMember(body: {
+    fullName: string;
+    email: string;
+    password: string;
+    adminRole: ApiAdminSubRole;
+  }) {
+    return apiRequest<{ admin: ApiAdminMember }>('/api/admin/team', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateAdminMember(
+    id: string,
+    body: { adminRole?: ApiAdminSubRole; isActive?: boolean }
+  ) {
+    return apiRequest<{ admin: ApiAdminMember }>(`/api/admin/team/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteAdminMember(id: string) {
+    return apiRequest<{ ok: boolean }>(`/api/admin/team/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 
   adminUpdateUser(

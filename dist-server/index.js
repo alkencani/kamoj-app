@@ -601,6 +601,7 @@ async function storeUploadedImage(params) {
 }
 
 // server/types.ts
+var PRIMARY_SUPER_ADMIN_EMAIL = "alkencanistore@gmail.com";
 function toPublicUser(u) {
   return {
     id: u.id,
@@ -609,8 +610,22 @@ function toPublicUser(u) {
     full_name: u.full_name,
     avatar_url: u.avatar_url ?? null,
     role: u.role,
+    admin_role: u.role === "admin" ? u.admin_role || "Admin Operasional" : null,
     is_active: u.is_active,
     created_at: u.created_at
+  };
+}
+function toPublicAdminUser(u) {
+  const isPrimary = u.email.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL;
+  return {
+    id: u.id,
+    email: u.email,
+    full_name: u.full_name,
+    role: "admin",
+    admin_role: isPrimary ? "Super Admin" : u.admin_role || "Admin Operasional",
+    is_active: u.is_active,
+    created_at: u.created_at,
+    is_primary_super_admin: isPrimary
   };
 }
 
@@ -906,7 +921,7 @@ var driverApplicationSchema = z.object({
     ktp: driverDocumentMetaSchema,
     sim: driverDocumentMetaSchema,
     stnk: driverDocumentMetaSchema,
-    kendaraan: driverDocumentMetaSchema
+    skck: driverDocumentMetaSchema
   })
 }).refine((data) => data.password === data.confirmPassword, {
   path: ["confirmPassword"],
@@ -1008,6 +1023,24 @@ var adminUserUpdateSchema = z.object({
   isActive: z.boolean().optional(),
   role: z.enum(["customer", "driver", "admin"]).optional(),
   fullName: safeString(2, 80, "Nama lengkap").optional()
+});
+var ADMIN_ROLE_OPTIONS = [
+  "Super Admin",
+  "Admin Operasional",
+  "Admin Keuangan",
+  "Admin Support"
+];
+var createAdminSchema = z.object({
+  fullName: safeString(2, 80, "Nama admin"),
+  email: z.string().trim().toLowerCase().email("Format email admin tidak valid.").max(120),
+  password: z.string({ message: "Kata sandi wajib diisi." }).min(8, "Kata sandi minimal 8 karakter.").max(100, "Kata sandi maksimal 100 karakter."),
+  adminRole: z.enum(ADMIN_ROLE_OPTIONS, { message: "Peran admin tidak valid." })
+});
+var updateAdminSchema = z.object({
+  adminRole: z.enum(ADMIN_ROLE_OPTIONS, { message: "Peran admin tidak valid." }).optional(),
+  isActive: z.boolean().optional()
+}).refine((value) => value.adminRole !== void 0 || value.isActive !== void 0, {
+  message: "Minimal satu perubahan (peran atau status aktif) harus dikirim."
 });
 var cartAddItemSchema = z.object({
   productId: z.string().uuid("Format productId tidak valid."),
@@ -1566,11 +1599,11 @@ function createApp({
         driverProfile = await repo.getDriverProfile(user.id);
         const applications = await repo.listDriverApplications({ userId: user.id });
         const latestApp = applications[0];
-        if (latestApp && (!driverProfile?.verified_by_admin || latestApp.status !== "disetujui")) {
-          const message = latestApp.status === "ditolak" ? `Pendaftaran Driver/Kurir Anda ditolak Admin${latestApp.admin_note ? `: ${latestApp.admin_note}` : "."}` : "Akun Driver/Kurir Anda masih menunggu verifikasi Admin. Anda dapat masuk setelah disetujui.";
+        if (!driverProfile?.verified_by_admin || latestApp && latestApp.status !== "disetujui") {
+          const message = latestApp?.status === "ditolak" ? `Pendaftaran Driver/Kurir Anda ditolak Admin${latestApp.admin_note ? `: ${latestApp.admin_note}` : "."}` : "Akun Driver/Kurir Anda masih menunggu verifikasi Admin. Anda dapat masuk setelah disetujui.";
           res.status(403).json({
             error: message,
-            verificationStatus: latestApp.status
+            verificationStatus: latestApp?.status || "menunggu"
           });
           return;
         }
@@ -1590,6 +1623,31 @@ function createApp({
         user: toPublicUser(user),
         driverProfile
       });
+    })
+  );
+  app.post(
+    "/api/admin/login",
+    authRateLimit,
+    asyncHandler(async (req, res) => {
+      const parsed = loginSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: formatZodError(parsed.error) });
+        return;
+      }
+      const user = await repo.findUserByEmail(parsed.data.email);
+      if (!user || user.role !== "admin" || !user.is_active) {
+        res.status(401).json({ error: "Email atau password admin salah." });
+        return;
+      }
+      if (!await verifyPassword(parsed.data.password, user.password_hash)) {
+        res.status(401).json({ error: "Email atau password admin salah." });
+        return;
+      }
+      const token = signAuthToken(
+        { sub: user.id, role: "admin", email: user.email },
+        config
+      );
+      res.json({ token, user: toPublicAdminUser(user) });
     })
   );
   app.post(
@@ -2956,6 +3014,122 @@ data: ${JSON.stringify({ userId: req.auth.sub })}
     })
   );
   app.get(
+    "/api/admin/team",
+    authMiddleware,
+    requireRole("admin"),
+    asyncHandler(async (req, res) => {
+      const actor = await repo.findUserById(req.auth.sub);
+      if (!actor || actor.role !== "admin" || !actor.is_active) {
+        res.status(403).json({ error: "Akses admin tidak aktif." });
+        return;
+      }
+      const admins = await repo.listAdmins();
+      res.json({ admins: admins.map(toPublicAdminUser) });
+    })
+  );
+  app.post(
+    "/api/admin/team",
+    authMiddleware,
+    requireRole("admin"),
+    asyncHandler(async (req, res) => {
+      const actor = await repo.findUserById(req.auth.sub);
+      if (!actor || actor.role !== "admin" || !actor.is_active || actor.email.toLowerCase() !== PRIMARY_SUPER_ADMIN_EMAIL && actor.admin_role !== "Super Admin") {
+        res.status(403).json({ error: "Hanya Super Admin aktif yang dapat mengelola tim admin." });
+        return;
+      }
+      const parsed = createAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: formatZodError(parsed.error) });
+        return;
+      }
+      if (await repo.findUserByEmail(parsed.data.email)) {
+        res.status(409).json({ error: "Email sudah terdaftar. Gunakan email admin lain." });
+        return;
+      }
+      const { user } = await repo.createUser({
+        email: parsed.data.email,
+        fullName: parsed.data.fullName,
+        passwordHash: await hashPassword(parsed.data.password),
+        role: "admin",
+        adminRole: parsed.data.adminRole
+      });
+      logInfo("Admin team member added", {
+        createdBy: actor.id,
+        newAdminId: user.id,
+        adminRole: user.admin_role
+      });
+      res.status(201).json({ admin: toPublicAdminUser(user) });
+    })
+  );
+  app.patch(
+    "/api/admin/team/:id",
+    authMiddleware,
+    requireRole("admin"),
+    asyncHandler(async (req, res) => {
+      const actor = await repo.findUserById(req.auth.sub);
+      if (!actor || actor.role !== "admin" || !actor.is_active || actor.email.toLowerCase() !== PRIMARY_SUPER_ADMIN_EMAIL && actor.admin_role !== "Super Admin") {
+        res.status(403).json({ error: "Hanya Super Admin aktif yang dapat mengelola tim admin." });
+        return;
+      }
+      const idCheck = uuidSchema.safeParse(req.params.id);
+      if (!idCheck.success) {
+        res.status(400).json({ error: "ID admin tidak valid." });
+        return;
+      }
+      const parsed = updateAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: formatZodError(parsed.error) });
+        return;
+      }
+      const target = await repo.findUserById(idCheck.data);
+      if (!target || target.role !== "admin") {
+        res.status(404).json({ error: "Akun admin tidak ditemukan." });
+        return;
+      }
+      if (target.email.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL) {
+        res.status(403).json({ error: "Admin utama tidak dapat diubah atau dinonaktifkan." });
+        return;
+      }
+      const admin = await repo.updateAdminMember(target.id, parsed.data);
+      if (!admin) {
+        res.status(404).json({ error: "Akun admin tidak ditemukan." });
+        return;
+      }
+      res.json({ admin: toPublicAdminUser(admin) });
+    })
+  );
+  app.delete(
+    "/api/admin/team/:id",
+    authMiddleware,
+    requireRole("admin"),
+    asyncHandler(async (req, res) => {
+      const actor = await repo.findUserById(req.auth.sub);
+      if (!actor || actor.role !== "admin" || !actor.is_active || actor.email.toLowerCase() !== PRIMARY_SUPER_ADMIN_EMAIL && actor.admin_role !== "Super Admin") {
+        res.status(403).json({ error: "Hanya Super Admin aktif yang dapat mengelola tim admin." });
+        return;
+      }
+      const idCheck = uuidSchema.safeParse(req.params.id);
+      if (!idCheck.success) {
+        res.status(400).json({ error: "ID admin tidak valid." });
+        return;
+      }
+      const target = await repo.findUserById(idCheck.data);
+      if (!target || target.role !== "admin") {
+        res.status(404).json({ error: "Akun admin tidak ditemukan." });
+        return;
+      }
+      if (target.email.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL || target.id === actor.id) {
+        res.status(403).json({ error: "Admin utama atau akun yang sedang digunakan tidak dapat dihapus." });
+        return;
+      }
+      if (!await repo.deleteAdminMember(target.id)) {
+        res.status(404).json({ error: "Akun admin tidak ditemukan." });
+        return;
+      }
+      res.json({ ok: true });
+    })
+  );
+  app.get(
     "/api/admin/driver-applications",
     authMiddleware,
     requireRole("admin"),
@@ -3083,9 +3257,16 @@ data: ${JSON.stringify({ userId: req.auth.sub })}
     authMiddleware,
     requireRole("admin"),
     asyncHandler(async (req, res) => {
+      const actor = await repo.findUserById(req.auth.sub);
+      if (!actor || actor.role !== "admin" || !actor.is_active) {
+        res.status(403).json({ error: "Akses admin tidak aktif." });
+        return;
+      }
       const city = typeof req.query.city === "string" ? req.query.city : void 0;
       const status = req.query.status === "online" || req.query.status === "offline" || req.query.status === "sibuk" ? req.query.status : void 0;
-      const drivers = await repo.listDrivers({ city, status });
+      const drivers = (await repo.listDrivers({ city, status })).filter(
+        (driver) => driver.verified_by_admin
+      );
       res.json({ drivers });
     })
   );
@@ -4287,6 +4468,7 @@ var MemoryRepository = class {
       avatar_url: null,
       password_hash: input.passwordHash,
       role: input.role,
+      admin_role: input.role === "admin" ? input.adminRole || "Admin Operasional" : null,
       is_active: true,
       created_at: ts,
       updated_at: ts
@@ -4330,6 +4512,40 @@ var MemoryRepository = class {
   }
   async listUsers(filter) {
     return Array.from(this.users.values()).filter((u) => !filter?.role ? true : u.role === filter.role).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((u) => ({ ...u }));
+  }
+  async listAdmins() {
+    return (await this.listUsers({ role: "admin" })).map((user) => ({
+      ...user,
+      admin_role: user.email.toLowerCase() === "alkencanistore@gmail.com" ? "Super Admin" : user.admin_role || "Admin Operasional"
+    }));
+  }
+  async updateAdminMember(id, patch) {
+    const user = this.users.get(id);
+    if (!user || user.role !== "admin") return null;
+    if (patch.adminRole !== void 0) user.admin_role = patch.adminRole;
+    if (patch.isActive !== void 0) user.is_active = patch.isActive;
+    user.updated_at = nowIso();
+    this.flushToFile();
+    return { ...user };
+  }
+  async syncAdminCredential(id, patch) {
+    const user = this.users.get(id);
+    if (!user) return null;
+    if (patch.role !== void 0) user.role = patch.role;
+    if (patch.adminRole !== void 0) user.admin_role = patch.adminRole;
+    if (patch.isActive !== void 0) user.is_active = patch.isActive;
+    if (patch.passwordHash !== void 0) user.password_hash = patch.passwordHash;
+    if (patch.fullName !== void 0) user.full_name = patch.fullName;
+    user.updated_at = nowIso();
+    this.flushToFile();
+    return { ...user };
+  }
+  async deleteAdminMember(id) {
+    const user = this.users.get(id);
+    if (!user || user.role !== "admin") return false;
+    this.users.delete(id);
+    this.flushToFile();
+    return true;
   }
   async adminUpdateUser(userId, patch) {
     const u = this.users.get(userId);
@@ -5725,15 +5941,16 @@ var PostgresRepository = class {
     try {
       await client.query("BEGIN");
       const userRes = await client.query(
-        `INSERT INTO users (email, phone, full_name, password_hash, role)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO users (email, phone, full_name, password_hash, role, admin_role)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *`,
         [
           input.email.toLowerCase(),
           input.phone || null,
           input.fullName,
           input.passwordHash,
-          input.role
+          input.role,
+          input.role === "admin" ? input.adminRole || "Admin Operasional" : "Admin Operasional"
         ]
       );
       const user = userRes.rows[0];
@@ -5786,6 +6003,55 @@ var PostgresRepository = class {
       filter.role
     ]) : await this.pool.query("SELECT * FROM users ORDER BY created_at DESC LIMIT 250");
     return res.rows;
+  }
+  async listAdmins() {
+    const res = await this.pool.query(
+      `SELECT * FROM users
+       WHERE role = 'admin'
+       ORDER BY created_at ASC`
+    );
+    return res.rows;
+  }
+  async updateAdminMember(id, patch) {
+    const res = await this.pool.query(
+      `UPDATE users
+       SET admin_role = COALESCE($2, admin_role),
+           is_active = COALESCE($3, is_active),
+           updated_at = NOW()
+       WHERE id = $1 AND role = 'admin'
+       RETURNING *`,
+      [id, patch.adminRole ?? null, patch.isActive ?? null]
+    );
+    return res.rows[0] || null;
+  }
+  async syncAdminCredential(id, patch) {
+    const res = await this.pool.query(
+      `UPDATE users
+       SET role = COALESCE($2, role),
+           admin_role = COALESCE($3, admin_role),
+           is_active = COALESCE($4, is_active),
+           password_hash = COALESCE($5, password_hash),
+           full_name = COALESCE($6, full_name),
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [
+        id,
+        patch.role ?? null,
+        patch.adminRole ?? null,
+        patch.isActive ?? null,
+        patch.passwordHash ?? null,
+        patch.fullName ?? null
+      ]
+    );
+    return res.rows[0] || null;
+  }
+  async deleteAdminMember(id) {
+    const res = await this.pool.query(
+      `DELETE FROM users WHERE id = $1 AND role = 'admin'`,
+      [id]
+    );
+    return (res.rowCount ?? 0) > 0;
   }
   async adminUpdateUser(userId, patch) {
     const res = await this.pool.query(
@@ -7600,35 +7866,104 @@ function attachRealtimeWebSocket(httpServer, opts) {
   };
 }
 
-// server/index.ts
-async function ensureInitialAdminFromEnv(repo) {
-  const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const password = process.env.ADMIN_PASSWORD || "";
-  const fullName = (process.env.ADMIN_NAME || "Admin KamOjek").trim() || "Admin KamOjek";
-  if (!email || !password) return;
-  if (password.length < 8) {
-    logError("ADMIN_PASSWORD di env terlalu pendek (minimal 8 karakter); akun admin awal tidak dibuat.");
-    return;
-  }
-  const existing = await repo.findUserByEmail(email);
-  if (existing) {
-    if (existing.role !== "admin") {
-      await repo.adminUpdateUser(existing.id, { role: "admin", isActive: true });
-    }
-    return;
-  }
-  const passwordHash = await hashPassword(password);
-  const { user } = await repo.createUser({
-    email,
-    fullName,
-    passwordHash,
-    role: "admin"
-  });
-  logInfo("Akun Admin awal dibuat dari environment variable.", {
-    userId: user.id,
-    email: user.email
-  });
+// server/seedAdmins.ts
+var VALID_ADMIN_ROLES = /* @__PURE__ */ new Set([
+  "Super Admin",
+  "Admin Operasional",
+  "Admin Keuangan",
+  "Admin Support"
+]);
+function resolveAdminRole(raw, fallback) {
+  const trimmed = (raw || "").trim();
+  return VALID_ADMIN_ROLES.has(trimmed) ? trimmed : fallback;
 }
+function resolveConfiguredEnvAdmins(env) {
+  const specs = [];
+  const admin1Email = (env.ADMIN1_EMAIL || env.ADMIN_EMAIL || PRIMARY_SUPER_ADMIN_EMAIL).trim().toLowerCase();
+  const admin1Password = env.ADMIN1_PASSWORD || env.ADMIN_PASSWORD || "";
+  const admin1Name = (env.ADMIN1_NAME || env.ADMIN_NAME || "Super Admin KamOjek").trim();
+  if (admin1Email && admin1Password) {
+    specs.push({
+      slot: "admin1",
+      email: admin1Email,
+      password: admin1Password,
+      fullName: admin1Name || "Super Admin KamOjek",
+      adminRole: "Super Admin",
+      enforceRoleOnExisting: true
+    });
+  }
+  const admin2Email = (env.ADMIN2_EMAIL || "").trim().toLowerCase();
+  const admin2Password = env.ADMIN2_PASSWORD || "";
+  const admin2Name = (env.ADMIN2_NAME || "Admin 2 KamOjek").trim();
+  const admin2Role = resolveAdminRole(env.ADMIN2_ROLE, "Admin Operasional");
+  if (admin2Email && admin2Password && admin2Email !== admin1Email) {
+    const isPrimary = admin2Email === PRIMARY_SUPER_ADMIN_EMAIL;
+    specs.push({
+      slot: "admin2",
+      email: admin2Email,
+      password: admin2Password,
+      fullName: admin2Name || "Admin 2 KamOjek",
+      adminRole: isPrimary ? "Super Admin" : admin2Role,
+      enforceRoleOnExisting: isPrimary
+    });
+  }
+  return specs;
+}
+async function syncConfiguredEnvAdmins(repo, env = process.env) {
+  const specs = resolveConfiguredEnvAdmins(env);
+  if (specs.length === 0) return;
+  for (const spec of specs) {
+    if (spec.password.length < 8) {
+      logError("Password akun admin dari environment terlalu pendek; akun tidak disinkronkan.", {
+        slot: spec.slot
+      });
+      continue;
+    }
+    try {
+      const existing = await repo.findUserByEmail(spec.email);
+      if (!existing) {
+        const passwordHash = await hashPassword(spec.password);
+        await repo.createUser({
+          email: spec.email,
+          fullName: spec.fullName,
+          passwordHash,
+          role: "admin",
+          adminRole: spec.adminRole
+        });
+        logInfo("Akun admin dari environment disinkronkan (baru)", {
+          slot: spec.slot,
+          adminRole: spec.adminRole
+        });
+        continue;
+      }
+      const passwordMatches = await verifyPassword(spec.password, existing.password_hash);
+      const isPrimary = spec.email === PRIMARY_SUPER_ADMIN_EMAIL;
+      const needsRolePromotion = existing.role !== "admin";
+      const needsActive = !existing.is_active;
+      const targetAdminRole = isPrimary ? existing.admin_role !== "Super Admin" ? "Super Admin" : void 0 : spec.enforceRoleOnExisting && existing.admin_role !== spec.adminRole ? spec.adminRole : needsRolePromotion ? spec.adminRole : void 0;
+      if (!passwordMatches || needsRolePromotion || needsActive || targetAdminRole !== void 0) {
+        const nextPasswordHash = passwordMatches ? void 0 : await hashPassword(spec.password);
+        await repo.syncAdminCredential(existing.id, {
+          ...needsRolePromotion ? { role: "admin" } : {},
+          ...needsActive ? { isActive: true } : {},
+          ...targetAdminRole !== void 0 ? { adminRole: targetAdminRole } : {},
+          ...nextPasswordHash ? { passwordHash: nextPasswordHash } : {}
+        });
+        logInfo("Akun admin dari environment diperbarui", {
+          slot: spec.slot,
+          passwordUpdated: !passwordMatches,
+          roleUpdated: Boolean(needsRolePromotion || targetAdminRole)
+        });
+      }
+    } catch (err) {
+      logError("Gagal menyinkronkan akun admin dari environment", {
+        slot: spec.slot
+      });
+    }
+  }
+}
+
+// server/index.ts
 async function start() {
   const config = loadConfig();
   let repo;
@@ -7660,7 +7995,7 @@ async function start() {
     storageMode = "file";
     databaseConfigured = false;
   }
-  await ensureInitialAdminFromEnv(repo);
+  await syncConfiguredEnvAdmins(repo);
   if (config.usingEphemeralJwtSecret) {
     logInfo("JWT_SECRET kosong \u2014 memakai secret sementara khusus sesi lokal/dev.");
   }

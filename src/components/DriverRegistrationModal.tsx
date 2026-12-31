@@ -100,7 +100,7 @@ function emptyDocuments(): Record<DriverDocKey, DriverDocumentPreview | null> {
     ktp: null,
     sim: null,
     stnk: null,
-    kendaraan: null,
+    skck: null,
   };
 }
 
@@ -326,80 +326,80 @@ export function DriverRegistrationModal({
     });
     if (hasMissingDoc) {
       setDocErrors(nextDocErrors);
-      setFormError('Lengkapi unggahan seluruh 5 foto dokumen asli (Foto Profil, KTP, SIM, STNK, Kendaraan).');
+      setFormError('Lengkapi unggahan seluruh 5 foto dokumen asli (Foto Profil, KTP, SIM, STNK, SKCK).');
       return;
     }
 
     setSubmitting(true);
     try {
-      const reqKeys: DriverDocKey[] = ['fotoDiri', 'ktp', 'sim', 'stnk', 'kendaraan'];
+      const reqKeys: DriverDocKey[] = ['fotoDiri', 'ktp', 'sim', 'stnk', 'skck'];
       const hasBackend = await detectBackendAvailable();
+      if (!hasBackend) {
+        throw new Error('Server backend belum terhubung. Pendaftaran driver hanya dapat dikirim saat backend aktif.');
+      }
       let finalDocuments = { ...documents };
 
-      if (hasBackend) {
-        const uploadedDocs: Record<
-          DriverDocKey,
-          { url: string; fileName: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; sizeBytes: number }
-        > = {} as Record<
-          DriverDocKey,
-          { url: string; fileName: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; sizeBytes: number }
-        >;
+      const uploadedDocs: Record<
+        DriverDocKey,
+        { url: string; fileName: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; sizeBytes: number }
+      > = {} as Record<
+        DriverDocKey,
+        { url: string; fileName: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; sizeBytes: number }
+      >;
 
-        for (const key of reqKeys) {
-          const doc = finalDocuments[key]!;
-          let url = doc.remoteUrl;
-          if (!url) {
-            const rawFile = rawFilesRef.current[key];
-            if (!rawFile) {
-              throw new Error(`Unggah ulang foto asli ${doc.label} dari perangkat Anda.`);
-            }
-            const up = await kamojekApi.uploadDriverDoc(rawFile);
-            url = up.url;
-            finalDocuments = {
-              ...finalDocuments,
-              [key]: { ...doc, remoteUrl: url },
-            };
+      for (const key of reqKeys) {
+        const doc = finalDocuments[key]!;
+        let url = doc.remoteUrl;
+        if (!url) {
+          const rawFile = rawFilesRef.current[key];
+          if (!rawFile) {
+            throw new Error(`Unggah ulang foto asli ${doc.label} dari perangkat Anda.`);
           }
-          const mime: 'image/jpeg' | 'image/png' | 'image/webp' =
-            doc.mimeType === 'image/png'
-              ? 'image/png'
-              : doc.mimeType === 'image/webp'
-                ? 'image/webp'
-                : 'image/jpeg';
-          uploadedDocs[key] = {
-            url,
-            fileName: doc.fileName,
-            mimeType: mime,
-            sizeBytes: doc.sizeBytes,
+          const up = await kamojekApi.uploadDriverDoc(rawFile);
+          url = up.url;
+          finalDocuments = {
+            ...finalDocuments,
+            [key]: { ...doc, remoteUrl: url },
           };
         }
-
-        await kamojekApi.submitDriverApplication({
-          fullName: fullName.trim(),
-          nik: cleanNik,
-          phone: phone.trim(),
-          email: normalizedEmail,
-          password,
-          confirmPassword,
-          city: city.trim(),
-          address: address.trim(),
-          serviceType,
-          vehicleModel: vehicleModel.trim(),
-          vehicleYear: vehicleYear.trim(),
-          vehicleColor: vehicleColor.trim(),
-          plateNumber: plateNumber.trim().toUpperCase(),
-          documents: uploadedDocs,
-        });
+        const mime: 'image/jpeg' | 'image/png' | 'image/webp' =
+          doc.mimeType === 'image/png'
+            ? 'image/png'
+            : doc.mimeType === 'image/webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+        uploadedDocs[key] = {
+          url,
+          fileName: doc.fileName,
+          mimeType: mime,
+          sizeBytes: doc.sizeBytes,
+        };
       }
 
+      const result = await kamojekApi.submitDriverApplication({
+        fullName: fullName.trim(),
+        nik: cleanNik,
+        phone: phone.trim(),
+        email: normalizedEmail,
+        password,
+        confirmPassword,
+        city: city.trim(),
+        address: address.trim(),
+        serviceType,
+        vehicleModel: vehicleModel.trim(),
+        vehicleYear: vehicleYear.trim(),
+        vehicleColor: vehicleColor.trim(),
+        plateNumber: plateNumber.trim().toUpperCase(),
+        documents: uploadedDocs,
+      });
       const nowIso = new Date().toISOString();
       const payload: DriverApplication = {
-        id: existingApp?.id || `REG-${Date.now().toString().slice(-6)}`,
-        createdAt: existingApp?.createdAt || nowIso,
-        updatedAt: nowIso,
-        status: 'menunggu',
-        adminNote: undefined,
-        reviewedAt: undefined,
+        id: result.application.id,
+        createdAt: result.application.created_at || nowIso,
+        updatedAt: result.application.updated_at || nowIso,
+        status: result.application.status,
+        adminNote: result.application.admin_note || undefined,
+        reviewedAt: result.application.reviewed_at || undefined,
         fullName: fullName.trim(),
         nik: cleanNik,
         phone: phone.trim(),
@@ -411,8 +411,24 @@ export function DriverRegistrationModal({
         vehicleYear: vehicleYear.trim(),
         vehicleColor: vehicleColor.trim(),
         plateNumber: plateNumber.trim().toUpperCase(),
-        documents: finalDocuments,
-        isSample: true,
+        documents: {
+          fotoDiri: finalDocuments.fotoDiri
+            ? { ...finalDocuments.fotoDiri, dataUrl: finalDocuments.fotoDiri.remoteUrl || '' }
+            : null,
+          ktp: finalDocuments.ktp
+            ? { ...finalDocuments.ktp, dataUrl: finalDocuments.ktp.remoteUrl || '' }
+            : null,
+          sim: finalDocuments.sim
+            ? { ...finalDocuments.sim, dataUrl: finalDocuments.sim.remoteUrl || '' }
+            : null,
+          stnk: finalDocuments.stnk
+            ? { ...finalDocuments.stnk, dataUrl: finalDocuments.stnk.remoteUrl || '' }
+            : null,
+          skck: finalDocuments.skck
+            ? { ...finalDocuments.skck, dataUrl: finalDocuments.skck.remoteUrl || '' }
+            : null,
+        },
+        isSample: false,
       };
 
       setPassword('');

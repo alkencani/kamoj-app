@@ -287,9 +287,9 @@ function sanitizeStoredDriverApplications(apps: DriverApplication[]): DriverAppl
       ktp: null,
       sim: null,
       stnk: null,
-      kendaraan: null,
+      skck: null,
     };
-    (['fotoDiri', 'ktp', 'sim', 'stnk', 'kendaraan'] as const).forEach((key) => {
+    (['fotoDiri', 'ktp', 'sim', 'stnk', 'skck'] as const).forEach((key) => {
       const item = docs?.[key];
       if (item && !isDisallowedSampleDoc(item)) {
         cleanedDocs[key] = item;
@@ -2271,17 +2271,16 @@ export default function App() {
     });
     setActiveDriverApplicationId(application.id);
     pushAppNotification(
-      'Pendaftaran driver simulasi dikirim',
-      `Berkas contoh atas nama ${application.fullName} berstatus Menunggu Verifikasi admin.`,
+      'Pendaftaran driver/kurir dikirim',
+      `Berkas ${application.fullName} tersimpan di backend dan menunggu verifikasi admin.`,
       {
-        serviceLabel: 'Daftar Driver (Simulasi)',
+        serviceLabel: 'Pendaftaran Driver/Kurir',
         statusLabel: 'Menunggu verifikasi',
-        isSample: true,
       }
     );
     pushToast(
-      'Pendaftaran driver terkirim (Simulasi)',
-      'Cek status verifikasi atau buka Panel Admin → Driver.'
+      'Pendaftaran driver/kurir terkirim',
+      'Data dan dokumen tersimpan di backend, menunggu verifikasi admin.'
     );
   };
 
@@ -3950,13 +3949,15 @@ export default function App() {
             );
             setAuthToken(null);
             setAdminLoggedIn(false);
-            clearAdminRouteLocation();
-            setStage('home');
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(
+                null,
+                '',
+                `${window.location.pathname}${window.location.search}#/admin`
+              );
+            }
+            setStage('admin');
             pushToast('Keluar dari Admin');
-          }}
-          onExitToApp={() => {
-            clearAdminRouteLocation();
-            setStage('home');
           }}
           rideOrders={orders}
           foodOrders={foodOrders}
@@ -4104,7 +4105,7 @@ export default function App() {
               prev.map((o) => (o.id === id ? { ...o, status } : o))
             );
           }}
-          drivers={adminDrivers}
+          drivers={[]}
           onDriversChange={setAdminDrivers}
           reviews={driverReviews}
           onReviewsChange={setDriverReviews}
@@ -4142,7 +4143,7 @@ export default function App() {
             setFareBidSteps(DEFAULT_FARE_BID_STEPS);
             setAppCommissionPercent(DEFAULT_APP_COMMISSION_PERCENT);
           }}
-          driverApplications={driverApplications}
+          driverApplications={[]}
           onReviewDriverApplication={handleReviewDriverApplication}
           onDeleteDriverApplication={(appId) => {
             setDriverApplications((prev) => prev.filter((a) => a.id !== appId));

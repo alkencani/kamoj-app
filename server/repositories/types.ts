@@ -1,4 +1,5 @@
 import {
+  AdminSubRole,
   AuditLogCategory,
   AuditLogRecord,
   CartItemRecord,
@@ -48,6 +49,7 @@ export interface CreateUserInput {
   fullName: string;
   passwordHash: string;
   role: UserRole;
+  adminRole?: AdminSubRole;
   driverProfile?: {
     vehicleType: DriverVehicleType;
     vehicleModel: string;
@@ -153,6 +155,22 @@ export interface DataRepository {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findUserById(id: string): Promise<UserRecord | null>;
   createUser(input: CreateUserInput): Promise<{ user: UserRecord; driverProfile?: DriverProfileRecord }>;
+  listAdmins(): Promise<UserRecord[]>;
+  updateAdminMember(
+    id: string,
+    patch: { adminRole?: AdminSubRole; isActive?: boolean }
+  ): Promise<UserRecord | null>;
+  syncAdminCredential(
+    id: string,
+    patch: {
+      role?: UserRole;
+      adminRole?: AdminSubRole;
+      isActive?: boolean;
+      passwordHash?: string;
+      fullName?: string;
+    }
+  ): Promise<UserRecord | null>;
+  deleteAdminMember(id: string): Promise<boolean>;
   updateUserProfile(
     userId: string,
     patch: { fullName?: string; phone?: string | null; avatarUrl?: string | null }

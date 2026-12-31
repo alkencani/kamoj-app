@@ -458,6 +458,7 @@ export type AdminTab =
   | 'driver'
   | 'pelanggan'
   | 'rating'
+  | 'katalog'
   | 'desain'
   | 'jasa'
   | 'ebook'
@@ -513,7 +514,7 @@ export interface AdminDriver {
   city: string;
   phone: string;
   status: AdminDriverStatus;
-  isSample: true;
+  isSample: boolean;
 }
 
 export interface AdminPromo {
@@ -592,7 +593,7 @@ export interface SimulatedDriverOrder {
 
 export type DriverApplicationStatus = 'menunggu' | 'disetujui' | 'ditolak';
 
-export type DriverDocKey = 'fotoDiri' | 'ktp' | 'sim' | 'stnk' | 'kendaraan';
+export type DriverDocKey = 'fotoDiri' | 'ktp' | 'sim' | 'stnk' | 'skck';
 
 export interface DriverDocumentPreview {
   key: DriverDocKey;
@@ -623,7 +624,7 @@ export interface DriverApplication {
   vehicleColor: string;
   plateNumber: string;
   documents: Record<DriverDocKey, DriverDocumentPreview | null>;
-  isSample: true;
+  isSample: boolean;
 }
 
 export type AdminRole = 'super_admin' | 'admin' | 'operator';

@@ -18,7 +18,6 @@ import {
   Search,
   Info,
   RotateCcw,
-  ArrowLeft,
   ShieldAlert,
   ShieldCheck,
   CheckCircle2,
@@ -94,8 +93,8 @@ import { formatRupiah, formatShortDate } from '../utils/format';
 import { formatBytesLabel } from '../utils/digitalDelivery';
 import { KamOjekLogo, ServiceLineIcon } from './Icons';
 import {
-  AdminAccountFormModal,
   ConfirmDeleteModal,
+  AdminAccountFormModal,
   CustomerDetailModal,
   CustomerDirectoryRow,
   DesignItemFormModal,
@@ -113,6 +112,8 @@ import { VideoArtworkPreview } from './VideoArtworks';
 import { PromoPriceBlock, ServicePromoRange } from './PromoPrice';
 import {
   ApiAdminDriver,
+  ApiAdminMember,
+  ApiAdminSubRole,
   ApiAuditLog,
   ApiDriverApplication,
   ApiOrder,
@@ -136,7 +137,6 @@ interface AdminDashboardProps {
   onToggleTheme?: () => void;
   onAdminLogin: (name: string, accountId?: string) => void;
   onAdminLogout: () => void;
-  onExitToApp: () => void;
 
   // Admin Team (Super Admin Admin 1 + Tim) & Audit Log
   adminAccounts: AdminAccount[];
@@ -239,9 +239,7 @@ const ADMIN_TABS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'driver', label: 'Driver', icon: <Users className="w-4 h-4" /> },
   { id: 'pelanggan', label: 'Pelanggan', icon: <UserCheck className="w-4 h-4" /> },
   { id: 'rating', label: 'Rating & Ulasan', icon: <Star className="w-4 h-4" /> },
-  { id: 'desain', label: 'Produk Desain', icon: <ServiceLineIcon service="desain" size={16} strokeWidth={1.9} accent={false} /> },
-  { id: 'jasa', label: 'Jasa Desain', icon: <Briefcase className="w-4 h-4" /> },
-  { id: 'ebook', label: 'Ebook', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'katalog', label: 'Katalog Backend', icon: <ClipboardList className="w-4 h-4" /> },
   { id: 'video', label: 'Produk Video', icon: <Film className="w-4 h-4" /> },
   { id: 'jasa_video', label: 'Jasa Video', icon: <Clapperboard className="w-4 h-4" /> },
   { id: 'tarif', label: 'Tarif & Potongan', icon: <SlidersHorizontal className="w-4 h-4" /> },
@@ -277,7 +275,6 @@ export function AdminDashboard({
   adminName,
   onAdminLogin,
   onAdminLogout,
-  onExitToApp,
   adminAccounts,
   currentAdminId,
   onSelectActiveAdmin,
@@ -332,20 +329,29 @@ export function AdminDashboard({
       adminAccounts[0],
     [adminAccounts, currentAdminId]
   );
-  const activeAdminRole: AdminRole = activeAdminAccount?.role || 'super_admin';
-  const isSuperAdmin = activeAdminRole === 'super_admin';
-
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggedAdminEmail, setLoggedAdminEmail] = useState('');
+  const [loggedAdminRole, setLoggedAdminRole] = useState<ApiAdminSubRole | null>(null);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const activeAdminRole: AdminRole =
+    loggedAdminRole === 'Super Admin'
+      ? 'super_admin'
+      : loggedAdminRole === 'Admin Support'
+        ? 'operator'
+        : 'admin';
+  const isSuperAdmin =
+    loggedAdminRole === 'Super Admin' ||
+    loggedAdminEmail.toLowerCase() === 'alkencanistore@gmail.com';
 
   // Live Backend Admin State (when logged in with real backend JWT)
   const hasBackendJwt = adminLoggedIn && Boolean(getAuthToken());
   const [apiBusy, setApiBusy] = useState(false);
   const [apiOverview, setApiOverview] = useState<Record<string, number> | null>(null);
   const [apiUsers, setApiUsers] = useState<ApiUser[]>([]);
+  const [apiAdminTeam, setApiAdminTeam] = useState<ApiAdminMember[]>([]);
   const [apiDrivers, setApiDrivers] = useState<ApiAdminDriver[]>([]);
   const [apiApplications, setApiApplications] = useState<ApiDriverApplication[]>([]);
   const [apiOrders, setApiOrders] = useState<ApiOrder[]>([]);
@@ -456,6 +462,14 @@ export function AdminDashboard({
   // Customer directory, Team Admin, & Audit Log states
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerDirectoryRow | null>(null);
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<ApiAdminSubRole>('Admin Operasional');
+  const [showNewAdminPassword, setShowNewAdminPassword] = useState(false);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamFormOpen, setTeamFormOpen] = useState(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
   const [editingAdminAccount, setEditingAdminAccount] = useState<AdminAccount | null>(null);
   const [adminAccountModalOpen, setAdminAccountModalOpen] = useState(false);
   const [auditCategoryFilter, setAuditCategoryFilter] = useState<'semua' | AdminAuditCategory>('semua');
@@ -481,8 +495,8 @@ export function AdminDashboard({
   }, [defaultTariffs, foodServiceFee, fareBidSteps, appCommissionPercent]);
 
   const pendingApplicationsCount = useMemo(
-    () => driverApplications.filter((a) => a.status === 'menunggu').length,
-    [driverApplications]
+    () => apiApplications.filter((a) => a.status === 'menunggu').length,
+    [apiApplications]
   );
 
   const filteredApplications = useMemo(
@@ -515,9 +529,10 @@ export function AdminDashboard({
     if (!adminLoggedIn || !getAuthToken()) return;
     setApiBusy(true);
     try {
-      const [ov, us, dr, ap, or, tr, pr, pm, py, al] = await Promise.all([
+      const [ov, us, team, dr, ap, or, tr, pr, pm, py, al] = await Promise.all([
         kamojekApi.adminOverview(),
         kamojekApi.adminUsers(),
+        kamojekApi.adminTeam(),
         kamojekApi.adminDrivers(),
         kamojekApi.adminDriverApplications(),
         kamojekApi.adminOrders({ limit: 150 }),
@@ -529,6 +544,7 @@ export function AdminDashboard({
       ]);
       setApiOverview(ov.overview);
       setApiUsers(us.users);
+      setApiAdminTeam(team.admins);
       setApiDrivers(dr.drivers);
       setApiApplications(ap.applications);
       setApiOrders(or.orders);
@@ -944,7 +960,7 @@ export function AdminDashboard({
       ebookCatalog.filter((e) => e.stock === 0).length +
       videoCatalog.filter((v) => v.stock === 0).length;
     const activePromos = promos.filter((p) => p.active).length;
-    const activeAdmins = adminAccounts.filter((a) => a.status === 'aktif').length;
+    const activeAdmins = apiAdminTeam.filter((a) => a.is_active).length;
 
     return {
       totalOrders: unifiedOrders.length,
@@ -956,7 +972,7 @@ export function AdminDashboard({
       activePromos,
       activeAdmins,
     };
-  }, [unifiedOrders, drivers, designCatalog, ebookCatalog, videoCatalog, promos, adminAccounts]);
+  }, [unifiedOrders, drivers, designCatalog, ebookCatalog, videoCatalog, promos, apiAdminTeam]);
 
   const handleChangeOrderStatus = (row: UnifiedOrderRow, nextStatus: AdminUnifiedOrderStatus) => {
     if (row.source === 'seed') {
@@ -1007,14 +1023,10 @@ export function AdminDashboard({
         );
         return;
       }
-      const res = await kamojekApi.login(trimmedEmail, loginPassword);
-      if (res.user.role !== 'admin') {
-        setAuthToken(null);
-        setLoginError('Akses ditolak: akun ini tidak memiliki hak akses Admin.');
-        return;
-      }
+      const res = await kamojekApi.adminLogin(trimmedEmail, loginPassword);
       setAuthToken(res.token);
       setLoggedAdminEmail(res.user.email);
+      setLoggedAdminRole(res.user.admin_role);
       setLoginPassword('');
       onAdminLogin(res.user.full_name || res.user.email || 'Admin KamOjek');
     } catch (err) {
@@ -1024,6 +1036,70 @@ export function AdminDashboard({
       );
     } finally {
       setLoginBusy(false);
+    }
+  };
+
+  const handleAdminLogout = () => {
+    setAuthToken(null);
+    setLoggedAdminRole(null);
+    setLoggedAdminEmail('');
+    onAdminLogout();
+  };
+
+  const handleCreateAdminMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTeamError(null);
+    if (newAdminPassword.length < 8) {
+      setTeamError('Kata sandi minimal 8 karakter.');
+      return;
+    }
+    setTeamBusy(true);
+    try {
+      await kamojekApi.createAdminMember({
+        fullName: newAdminName.trim(),
+        email: newAdminEmail.trim().toLowerCase(),
+        password: newAdminPassword,
+        adminRole: newAdminRole,
+      });
+      setNewAdminName('');
+      setNewAdminEmail('');
+      setNewAdminPassword('');
+      setTeamFormOpen(false);
+      await refreshBackendAdminData();
+      flashNotice('Admin baru tersimpan di database dan dapat login.');
+    } catch (err) {
+      setTeamError(err instanceof Error ? err.message : 'Gagal menyimpan admin.');
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
+  const handleUpdateAdminMember = async (
+    admin: ApiAdminMember,
+    patch: { adminRole?: ApiAdminSubRole; isActive?: boolean }
+  ) => {
+    setTeamBusy(true);
+    try {
+      await kamojekApi.updateAdminMember(admin.id, patch);
+      await refreshBackendAdminData();
+      flashNotice(`Akun admin ${admin.full_name} diperbarui.`);
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Gagal memperbarui akun admin.');
+    } finally {
+      setTeamBusy(false);
+    }
+  };
+
+  const handleDeleteAdminMember = async (admin: ApiAdminMember) => {
+    setTeamBusy(true);
+    try {
+      await kamojekApi.deleteAdminMember(admin.id);
+      await refreshBackendAdminData();
+      flashNotice(`Akun admin ${admin.full_name} dihapus.`);
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : 'Gagal menghapus akun admin.');
+    } finally {
+      setTeamBusy(false);
     }
   };
 
@@ -1050,14 +1126,6 @@ export function AdminDashboard({
                   <span>{theme === 'dark' ? 'Terang' : 'Gelap'}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onExitToApp}
-                className="min-h-[40px] px-3 rounded-xl bg-[#1F1F1F] hover:bg-[#2B2B2B] border border-white/10 text-xs font-bold text-white/85 flex items-center gap-1.5"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Aplikasi</span>
-              </button>
             </div>
           </div>
 
@@ -1110,16 +1178,26 @@ export function AdminDashboard({
                 <label htmlFor="adm-login-password" className="block text-xs font-semibold text-white/75 mb-1">
                   Kata sandi admin
                 </label>
-                <input
-                  id="adm-login-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="Masukkan kata sandi"
-                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#262626] border border-white/[0.08] text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#E51E2B]"
-                />
+                <div className="relative">
+                  <input
+                    id="adm-login-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Masukkan kata sandi"
+                    className="w-full min-h-[46px] px-4 pr-12 rounded-xl bg-[#262626] border border-white/[0.08] text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#E51E2B]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((visible) => !visible)}
+                    aria-label={showLoginPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    className="absolute inset-y-0 right-2 px-2 text-white/60 hover:text-white"
+                  >
+                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1147,7 +1225,7 @@ export function AdminDashboard({
           <div className="px-5 py-4 border-b border-white/[0.07] shrink-0">
             <KamOjekLogo size="sm" />
             <div className="text-[11px] font-medium text-white/50 mt-2">
-              Web Admin KamOjek · Simulasi
+              Ruang Admin KamOjek
             </div>
           </div>
 
@@ -1198,18 +1276,7 @@ export function AdminDashboard({
           </div>
           <button
             type="button"
-            onClick={onExitToApp}
-            className="w-full min-h-[40px] px-3 rounded-xl bg-[#242424] hover:bg-[#303030] text-xs font-bold text-white flex items-center justify-center gap-2"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Ke Aplikasi Pengguna</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthToken(null);
-              onAdminLogout();
-            }}
+            onClick={handleAdminLogout}
             className="w-full min-h-[40px] px-3 rounded-xl bg-[#2F1A1C] hover:bg-[#3D2225] text-xs font-bold text-[#FCA5A5] flex items-center justify-center gap-2"
           >
             <LogOut className="w-4 h-4" />
@@ -1285,14 +1352,7 @@ export function AdminDashboard({
               </div>
               <button
                 type="button"
-                onClick={onExitToApp}
-                className="w-full min-h-[44px] rounded-xl bg-[#242424] text-xs font-bold text-white"
-              >
-                Ke Aplikasi Pengguna
-              </button>
-              <button
-                type="button"
-                onClick={onAdminLogout}
+                onClick={handleAdminLogout}
                 className="w-full min-h-[44px] rounded-xl bg-[#2F1A1C] text-xs font-bold text-[#FCA5A5]"
               >
                 Keluar Admin
@@ -1352,18 +1412,7 @@ export function AdminDashboard({
             )}
             <button
               type="button"
-              onClick={onExitToApp}
-              className="min-h-[38px] px-3 rounded-xl bg-[#242424] hover:bg-[#303030] text-xs font-bold text-white whitespace-nowrap hidden sm:flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Aplikasi</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthToken(null);
-                onAdminLogout();
-              }}
+              onClick={handleAdminLogout}
               className="min-h-[38px] px-3 rounded-xl bg-[#2F1A1C] hover:bg-[#3D2225] text-xs font-bold text-[#FCA5A5] whitespace-nowrap flex items-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -2060,7 +2109,7 @@ export function AdminDashboard({
                           : 'text-white/70 hover:text-white hover:bg-white/[0.05]'
                       }`}
                     >
-                      Daftar Driver ({drivers.length})
+                      Daftar Driver ({apiDrivers.length})
                     </button>
                     <button
                       type="button"
@@ -2072,7 +2121,7 @@ export function AdminDashboard({
                       }`}
                     >
                       <FileCheck2 className="w-3.5 h-3.5" />
-                      <span>Verifikasi Pendaftar ({driverApplications.length})</span>
+                      <span>Verifikasi Pendaftar ({apiApplications.length})</span>
                       {pendingApplicationsCount > 0 && (
                         <span
                           className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
@@ -2114,6 +2163,7 @@ export function AdminDashboard({
                                   <th className="py-2.5 px-4 font-semibold">Mitra &amp; Kontak</th>
                                   <th className="py-2.5 px-4 font-semibold">Layanan &amp; Kendaraan</th>
                                   <th className="py-2.5 px-4 font-semibold">Kota &amp; Verifikasi</th>
+                                  <th className="py-2.5 px-4 font-semibold text-right">Rating</th>
                                   <th className="py-2.5 px-4 font-semibold">Status &amp; Akses</th>
                                 </tr>
                               </thead>
@@ -2149,6 +2199,9 @@ export function AdminDashboard({
                                           </span>
                                         )}
                                       </div>
+                                    </td>
+                                    <td className="py-3 px-4 text-right font-bold tabular-nums text-white">
+                                      {(d.rating || 0).toFixed(2)}
                                     </td>
                                     <td className="py-3 px-4 whitespace-nowrap">
                                       <div className="flex items-center gap-2">
@@ -2206,6 +2259,8 @@ export function AdminDashboard({
                       </div>
                     )}
 
+                    {drivers.length > 0 && (
+                      <>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
                         <input
@@ -2348,6 +2403,8 @@ export function AdminDashboard({
                         </table>
                       </div>
                     </div>
+                      </>
+                    )}
                   </>
                 )}
 
@@ -2513,6 +2570,8 @@ export function AdminDashboard({
                       </div>
                     )}
 
+                    {false && (
+                    <>
                     <div className="rounded-2xl bg-[#1A1A1A] border border-amber-500/30 p-3.5 flex items-start gap-3">
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <div className="text-xs text-white/80 leading-relaxed">
@@ -2772,6 +2831,7 @@ export function AdminDashboard({
                           })}
                         </div>
                       )}
+                    </>)}
                     </div>
                   )}
                 </div>
@@ -3315,15 +3375,15 @@ export function AdminDashboard({
               </div>
             )}
 
-            {/* 4. PRODUK DESAIN & KATALOG BACKEND (DESAIN / FOOD / KURIR / EBOOK / VIDEO) */}
-            {tab === 'desain' && (
+            {/* 4. KATALOG BACKEND UNTUK FOOD / KURIR / VIDEO */}
+            {tab === 'katalog' && (
               <div className="space-y-4">
                 {hasBackendJwt && (
                   <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-4 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-sm font-extrabold text-white">
-                          Katalog Produk Backend (Desain, Food, Kurir, Ebook &amp; Video · {apiProducts.length})
+                          Katalog Backend (Food, Kurir, Video &amp; Jasa Video)
                         </h2>
                         <p className="text-[11px] text-white/55">
                           Tambah/edit harga, stok, dan status aktif produk untuk checkout backend.
@@ -3333,8 +3393,8 @@ export function AdminDashboard({
                         type="button"
                         onClick={() =>
                           setApiProductForm({
-                            productType: 'desain',
-                            category: 'UMKM',
+                            productType: 'food',
+                            category: 'Menu',
                             title: '',
                             description: '',
                             price: '50000',
@@ -3382,11 +3442,8 @@ export function AdminDashboard({
                           }
                           className="min-h-[38px] px-2.5 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
                         >
-                          <option value="desain">Desain</option>
                           <option value="food">Food</option>
                           <option value="kurir">Kurir</option>
-                          <option value="jasa">Jasa Desain</option>
-                          <option value="ebook">Ebook</option>
                           <option value="video">Video</option>
                           <option value="jasa_video">Jasa Video</option>
                         </select>
@@ -3467,7 +3524,9 @@ export function AdminDashboard({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/[0.05]">
-                          {apiProducts.map((p) => (
+                          {apiProducts
+                            .filter((p) => !['desain', 'jasa', 'ebook'].includes(p.product_type))
+                            .map((p) => (
                             <tr key={p.id} className="hover:bg-white/[0.03]">
                               <td className="py-2.5 px-3 whitespace-nowrap">
                                 <span className="px-2 py-0.5 rounded bg-white/[0.08] uppercase text-[10px] font-bold text-white">
@@ -3523,14 +3582,16 @@ export function AdminDashboard({
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                            ))}
                         </tbody>
                       </table>
                     </div>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-3">
+                {false && (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
                   <p className="text-xs text-white/60">
                     Kelola katalog <strong className="text-white">Jual Desain</strong> (tampilan aplikasi).
                   </p>
@@ -3547,7 +3608,7 @@ export function AdminDashboard({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {designCatalog.map((item) => {
                     const isActive = item.active !== false;
                     const stockLabel =
@@ -3668,7 +3729,9 @@ export function AdminDashboard({
                       </article>
                     );
                   })}
-                </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -5224,7 +5287,7 @@ export function AdminDashboard({
             )}
 
             {/* 9. TIM ADMIN (SUPER ADMIN) */}
-            {tab === 'admin_team' && (
+            {false && tab === 'admin_team' && (
               <div className="space-y-4">
                 <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
@@ -5413,6 +5476,173 @@ export function AdminDashboard({
                   })}
                 </div>
               </div>
+            )}
+
+            {tab === 'admin_team' && (
+              <section className="space-y-4">
+                <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-white">Tim Admin</h2>
+                    <p className="mt-1 text-[11px] text-white/60">
+                      Akun admin tersimpan di database; kata sandi di-hash di server dan tidak ditampilkan.
+                    </p>
+                  </div>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTeamError(null);
+                        setTeamFormOpen((open) => !open);
+                      }}
+                      className="min-h-[40px] px-4 rounded-xl bg-[#E51E2B] text-xs font-extrabold text-white"
+                    >
+                      {teamFormOpen ? 'Tutup Form' : 'Tambah Admin'}
+                    </button>
+                  )}
+                </div>
+
+                {teamFormOpen && isSuperAdmin && (
+                  <form
+                    onSubmit={handleCreateAdminMember}
+                    className="rounded-2xl bg-[#1A1A1A] border border-white/[0.08] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  >
+                    <label className="text-xs text-white/75">
+                      Nama admin *
+                      <input
+                        required
+                        minLength={2}
+                        value={newAdminName}
+                        onChange={(e) => setNewAdminName(e.target.value)}
+                        className="mt-1 w-full min-h-[42px] px-3 rounded-xl bg-[#262626] border border-white/10 text-white"
+                      />
+                    </label>
+                    <label className="text-xs text-white/75">
+                      Email admin *
+                      <input
+                        required
+                        type="email"
+                        value={newAdminEmail}
+                        onChange={(e) => setNewAdminEmail(e.target.value)}
+                        className="mt-1 w-full min-h-[42px] px-3 rounded-xl bg-[#262626] border border-white/10 text-white"
+                      />
+                    </label>
+                    <label className="text-xs text-white/75">
+                      Kata sandi (minimal 8 karakter) *
+                      <span className="relative mt-1 block">
+                        <input
+                          required
+                          minLength={8}
+                          type={showNewAdminPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          value={newAdminPassword}
+                          onChange={(e) => setNewAdminPassword(e.target.value)}
+                          className="w-full min-h-[42px] px-3 pr-11 rounded-xl bg-[#262626] border border-white/10 text-white"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showNewAdminPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                          onClick={() => setShowNewAdminPassword((visible) => !visible)}
+                          className="absolute inset-y-0 right-1 px-2 text-white/60 hover:text-white"
+                        >
+                          {showNewAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </span>
+                    </label>
+                    <label className="text-xs text-white/75">
+                      Peran *
+                      <select
+                        value={newAdminRole}
+                        onChange={(e) => setNewAdminRole(e.target.value as ApiAdminSubRole)}
+                        className="mt-1 w-full min-h-[42px] px-3 rounded-xl bg-[#262626] border border-white/10 text-white"
+                      >
+                        <option>Admin Operasional</option>
+                        <option>Admin Keuangan</option>
+                        <option>Admin Support</option>
+                        <option>Super Admin</option>
+                      </select>
+                    </label>
+                    {teamError && (
+                      <p role="alert" className="sm:col-span-2 text-xs text-red-300">{teamError}</p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={teamBusy}
+                      className="sm:col-span-2 min-h-[42px] rounded-xl bg-[#E51E2B] disabled:opacity-50 text-xs font-extrabold text-white"
+                    >
+                      {teamBusy ? 'Menyimpan...' : 'Simpan Admin'}
+                    </button>
+                  </form>
+                )}
+
+                {apiAdminTeam.length === 0 ? (
+                  <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-6 text-center text-xs text-white/55">
+                    Belum ada akun admin di backend.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {apiAdminTeam.map((admin) => (
+                      <article key={admin.id} className="rounded-2xl bg-[#1A1A1A] border border-white/[0.08] p-4 space-y-3">
+                        <div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {admin.is_primary_super_admin && (
+                              <span className="px-2 py-0.5 rounded bg-[#E51E2B] text-[10px] font-bold text-white">
+                                Admin 1 · Super Admin
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold text-white/80">
+                              {admin.is_active ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </div>
+                          <h3 className="mt-2 text-sm font-bold text-white">{admin.full_name}</h3>
+                          <p className="text-xs text-white/60">{admin.email}</p>
+                          <p className="mt-1 text-[10px] text-white/40">Dibuat {formatShortDate(admin.created_at)}</p>
+                        </div>
+                        {!admin.is_primary_super_admin && isSuperAdmin && (
+                          <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                            <select
+                              aria-label={`Peran ${admin.full_name}`}
+                              value={admin.admin_role}
+                              disabled={teamBusy}
+                              onChange={(e) => void handleUpdateAdminMember(admin, { adminRole: e.target.value as ApiAdminSubRole })}
+                              className="min-h-[34px] flex-1 px-2 rounded-lg bg-[#242424] border border-white/10 text-xs text-white"
+                            >
+                              <option>Admin Operasional</option>
+                              <option>Admin Keuangan</option>
+                              <option>Admin Support</option>
+                              <option>Super Admin</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={teamBusy}
+                              onClick={() => void handleUpdateAdminMember(admin, { isActive: !admin.is_active })}
+                              className="min-h-[34px] px-3 rounded-lg bg-[#262626] text-[11px] font-bold text-white disabled:opacity-50"
+                            >
+                              {admin.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={teamBusy}
+                              onClick={() =>
+                                setDeleteTarget({
+                                  title: 'Hapus akun admin?',
+                                  message: `Akun ${admin.email} akan dihapus dari tim admin.`,
+                                  onConfirm: () => {
+                                    void handleDeleteAdminMember(admin);
+                                    setDeleteTarget(null);
+                                  },
+                                })
+                              }
+                              className="min-h-[34px] px-3 rounded-lg bg-[#331E20] text-[11px] font-bold text-[#FCA5A5] disabled:opacity-50"
+                            >
+                              Hapus
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
             )}
 
             {/* 10. RIWAYAT AKTIVITAS ADMIN */}
