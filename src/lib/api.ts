@@ -117,6 +117,7 @@ export interface ApiNotification {
 
 export interface ApiHealthResponse {
   status: 'ok' | 'degraded';
+  ok?: boolean;
   service: string;
   storageMode: 'postgres' | 'file' | 'memory';
   storageDriver?: 'local' | 's3';
@@ -951,7 +952,7 @@ export const kamojekApi = {
     );
   },
 
-  adminOrders(filter?: { serviceType?: string; status?: string; limit?: number }) {
+  adminOrders(filter?: { serviceType?: string; status?: string; ok?: boolean; limit?: number }) {
     const params = new URLSearchParams();
     if (filter?.serviceType) params.set('serviceType', filter.serviceType);
     if (filter?.status) params.set('status', filter.status);
