@@ -459,7 +459,6 @@ export type AdminTab =
   | 'pelanggan'
   | 'rating'
   | 'simulasi'
-  | 'katalog'
   | 'desain'
   | 'jasa'
   | 'ebook'

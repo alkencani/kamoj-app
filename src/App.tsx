@@ -4741,7 +4741,7 @@ export default function App() {
         )}
 
       {/* LAYAR KUNCI SIDIK JARI (SIMULASI) */}
-      {fingerprintLockOpen &&
+      {fingerprintLockOpen && isNativeBiometricPlatform() &&
         !sessionGateOpen &&
         !showOnboarding &&
         stage !== 'admin' &&

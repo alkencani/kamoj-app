@@ -234,8 +234,6 @@ const ADMIN_TABS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'driver', label: 'Driver', icon: <Users className="w-4 h-4" /> },
   { id: 'pelanggan', label: 'Pelanggan', icon: <UserCheck className="w-4 h-4" /> },
   { id: 'rating', label: 'Rating & Ulasan', icon: <Star className="w-4 h-4" /> },
-    { id: 'simulasi', label: 'Simulasi Admin', icon: <Star className="w-4 h-4" /> },
-  { id: 'katalog', label: 'Katalog Backend', icon: <ClipboardList className="w-4 h-4" /> },
   { id: 'tarif', label: 'Tarif & Potongan', icon: <SlidersHorizontal className="w-4 h-4" /> },
   { id: 'promo', label: 'Promo', icon: <Tag className="w-4 h-4" /> },
   { id: 'laporan', label: 'Laporan & CSV', icon: <FileBarChart2 className="w-4 h-4" /> },
@@ -343,7 +341,7 @@ export function AdminDashboard({
   const [apiOverview, setApiOverview] = useState<Record<string, number> | null>(null);
   const [apiUsers, setApiUsers] = useState<ApiUser[]>([]);
   const [backendReviews, setBackendReviews] = useState<any[]>([]);
-  const [archivedKeys, setArchivedKeys] = useState<string[]>([]);
+  const [archivedKeys, setArchivedKeys] = useState<string[]>([]); const [simItems,setSimItems]=useState<any[]>([]); const [simRole,setSimRole]=useState<string>(''); const [simMsg,setSimMsg]=useState(''); const loadSim=async()=>{try{const r=await kamojekApi.adminSimulation(); setSimItems(r.items||[]);}catch{}}; const runSim=async(feature:string,role:string)=>{const payload={label:'Simulasi',bahan:'Bahan Simulasi KamOj',fotoDokumen:['KTP Simulasi','SIM Simulasi','STNK Simulasi','SKCK Simulasi','Foto profil/driver-kurir Simulasi'],penumpang:'Penumpang Simulasi',driver:'Driver Simulasi',kurir:'Kurir Simulasi',order:'Order Simulasi Motor/Mobil/Kurir/Jastip',ulasan:'5 bintang - Simulasi',pembayaran:'Pembayaran Simulasi',dompet:'Dompet Simulasi',promo:'PROMO-SIMULASI',tarif:'Tarif Simulasi',timAdmin:'Admin Simulasi'}; const r=await kamojekApi.adminRunSimulation(feature,role,payload); setSimMsg('Simulasi '+feature+' masuk database berlabel Simulasi: '+r.item.id); await loadSim();};
   const archiveAdmin = async (entityType: string, ids: string[]) => { try { await kamojekApi.adminArchive(entityType, ids); } catch {} setArchivedKeys((prev) => [...prev, ...ids.map((id) => entityType + ':' + id)]); };
   const [apiAdminTeam, setApiAdminTeam] = useState<ApiAdminMember[]>([]);
   const [apiDrivers, setApiDrivers] = useState<ApiAdminDriver[]>([]);
@@ -1210,12 +1208,12 @@ export function AdminDashboard({
   return (
     <div className="fixed inset-0 z-[1100] bg-[#121212] text-white flex overflow-hidden animate-fade-in">
       {/* DESKTOP SIDEBAR */}
-      <aside className="hidden lg:flex w-[256px] shrink-0 bg-[#181818] border-r border-white/[0.08] flex-col justify-between">
+      <aside className="h-screen max-h-screen overflow-y-auto sticky top-0 hidden lg:flex w-[256px] shrink-0 bg-[#181818] border-r border-white/[0.08] flex-col justify-between">
         <div className="min-h-0 flex flex-col flex-1">
           <div className="px-5 py-4 border-b border-white/[0.07] shrink-0">
             <KamOjekLogo size="sm" />
             <div className="text-[11px] font-medium text-white/50 mt-2">
-              Ruang Admin KamOjek
+              Dashboard KamOjek
             </div>
           </div>
 
@@ -1412,7 +1410,7 @@ export function AdminDashboard({
         </header>
 
         {/* MOBILE QUICK TAB STRIP */}
-        <div className="lg:hidden shrink-0 px-3 py-2 bg-[#141414] border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="lg:hidden shrink-0 px-3 py-2 bg-[#141414] border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto overflow-y-auto max-w-full no-scrollbar">
           {ADMIN_TABS.map((t) => (
             <button
               key={t.id}
@@ -1438,7 +1436,7 @@ export function AdminDashboard({
         )}
 
         {/* SCROLLABLE BODY */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+        <main className="overflow-y-auto overflow-x-auto max-h-screen flex-1 overflow-y-auto p-4 lg:p-6">
           <div className="max-w-6xl mx-auto space-y-5">
             {/* GLOBAL BACKEND STATUS BANNER */}
             <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-3.5 flex items-start gap-2.5 text-xs text-white/75 leading-relaxed">
@@ -1583,7 +1581,7 @@ export function AdminDashboard({
                         Lihat semua
                       </button>
                     </div>
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -1679,7 +1677,7 @@ export function AdminDashboard({
                         Belum ada order tercatat di backend saat ini.
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto overflow-y-auto max-w-full">
                         <table className="w-full text-left text-xs">
                           <thead className="text-white/50 border-b border-white/[0.06]">
                             <tr>
@@ -1869,7 +1867,7 @@ export function AdminDashboard({
                         : 'Tidak ada order yang cocok dengan filter pencarian.'}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -1987,7 +1985,7 @@ export function AdminDashboard({
                       Belum ada transaksi pembayaran backend pada filter ini.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -2146,7 +2144,7 @@ export function AdminDashboard({
                             Belum ada driver terdaftar di backend.
                           </div>
                         ) : (
-                          <div className="overflow-x-auto">
+                          <div className="overflow-x-auto overflow-y-auto max-w-full">
                             <table className="w-full text-left text-xs">
                               <thead className="text-white/50 border-b border-white/[0.06]">
                                 <tr>
@@ -2295,7 +2293,7 @@ export function AdminDashboard({
                     </div>
 
                     <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] overflow-hidden">
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto overflow-y-auto max-w-full">
                         <table className="w-full text-left text-xs">
                           <thead className="text-white/50 border-b border-white/[0.06]">
                             <tr>
@@ -2840,7 +2838,7 @@ export function AdminDashboard({
                         Admin dapat memantau status akun dan menangguhkan (suspend) atau mengaktifkan customer.
                       </p>
                     </div>
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -2953,7 +2951,7 @@ export function AdminDashboard({
                       Tidak ada pelanggan yang sesuai pencarian.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -3001,377 +2999,15 @@ export function AdminDashboard({
         <div className="space-y-3">
           <h2 className="text-lg font-bold">Rating &amp; Ulasan</h2>
           {backendReviews.length === 0 && <div className="bg-white rounded-xl p-4 text-sm"><span className="text-xs font-bold text-amber-600">Contoh</span><div>⭐⭐⭐⭐⭐ Driver ramah, perjalanan nyaman.</div><div className="text-slate-500">Belum ada data ulasan asli dari database.</div></div>}
-          {backendReviews.filter((r:any)=>archivedKeys.includes('review:'+r.id)===false).map((r:any)=>(<div key={r.id} className="bg-white rounded-xl p-4 text-sm shadow-sm flex justify-between gap-3"><div><div className="font-bold">{r.passenger_name||'Penumpang'} → {r.driver_name||'Driver/Kurir'} · {'⭐'.repeat(Number(r.rating)||0)}</div><div>{r.comment||'-'}</div><div className="text-slate-500">Order {r.order_id} · {r.created_at?new Date(r.created_at).toLocaleString('id-ID'):''}</div></div><button onClick={()=>{if(window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).'))void archiveAdmin('review',[String(r.id)]);}} className="text-red-600 font-bold">Hapus</button></div>))}
+          {backendReviews.filter((r:any)=>archivedKeys.includes('review:'+r.id)===false).map((r:any)=>(<div key={r.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl p-4 text-sm shadow-sm flex justify-between gap-3"><div><div className="font-bold">{r.passenger_name||'Penumpang'} → {r.driver_name||'Driver/Kurir'} · {'⭐'.repeat(Number(r.rating)||0)}</div><div>{r.comment||'-'}</div><div className="text-slate-500">Order {r.order_id} · {r.created_at?new Date(r.created_at).toLocaleString('id-ID'):''}</div></div><button onClick={()=>{if(window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).'))void archiveAdmin('review',[String(r.id)]);}} className="text-red-600 font-bold">Hapus</button><button onClick={async()=>{const rating=Number(window.prompt('Bintang 1-5',String(r.rating))||r.rating); const comment=window.prompt('Komentar',r.comment||'')||r.comment||''; await kamojekApi.adminEditReview(String(r.id),rating,comment); await refreshBackendAdminData();}} className="text-blue-600 dark:text-blue-400 font-bold">Edit</button></div>))}
         </div>
       )}
-      {tab === 'simulasi' && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-bold">Mode Simulasi Admin <span className="text-xs bg-amber-500 text-white px-2 py-1 rounded-full">Simulasi</span></h2>
-          <p className="text-sm text-slate-500">Bahan tes terpisah dari data asli database. Pakai bahan ini untuk simulasi di web admin/APK resmi; data asli tidak tercampur. Reset hanya mengarsipkan simulasi (soft delete).</p>
-          {['Penumpang: daftar email+HP+sandi, tampil di tab Pelanggan','Driver/Kurir: daftar + unggah KTP/SIM/STNK/SKCK/foto, verifikasi OCR otomatis lolos/tolak','Order: buat order motor/mobil/kurir/jastip/food, terima driver, selesaikan','Ulasan: beri bintang+komentar sesudah order, tampil di Rating & Ulasan','Pembayaran & Dompet: top up, bayar, tarik saldo driver','Promo: buat kode promo, pakai saat order','Tim Admin: tambah admin2, login admin1/admin2','Hapus/Reset: tombol Hapus per data dan Reset per tab (soft delete)'].map((item) => (<div key={item} className="bg-white rounded-xl p-3 text-sm shadow-sm flex justify-between gap-3"><span>{item}</span><span className="text-xs font-bold text-amber-600">Simulasi</span></div>))}
-          <button onClick={() => { if (window.confirm('Reset simulasi? Data asli database tetap tersimpan.')) { void archiveAdmin('simulasi', ['simulasi']); } }} className="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-bold">Reset Simulasi (soft delete)</button>
-        </div>
-      )}
-                  {tab === 'katalog' && (
-              <div className="space-y-4">
-                {hasBackendJwt && (
-                  <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-4 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2 className="text-sm font-extrabold text-white">
-                          Katalog Backend (Food, Kurir, Video &amp; Jasa Video)
-                        </h2>
-                        <p className="text-[11px] text-white/55">
-                          Tambah/edit harga, stok, dan status aktif produk untuk checkout backend.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setApiProductForm({
-                            productType: 'food',
-                            category: 'Menu',
-                            title: '',
-                            description: '',
-                            price: '50000',
-                            stock: '20',
-                            isActive: true,
-                          })
-                        }
-                        className="min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-xs font-extrabold text-white flex items-center gap-1.5"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Tambah Produk Backend</span>
-                      </button>
-                    </div>
-
-                    {apiProductForm && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          try {
-                            await kamojekApi.adminSaveProduct({
-                              id: apiProductForm.id,
-                              productType: apiProductForm.productType,
-                              category: apiProductForm.category.trim() || 'Umum',
-                              title: apiProductForm.title.trim(),
-                              description: apiProductForm.description.trim() || apiProductForm.title.trim(),
-                              price: Math.max(1000, Number(apiProductForm.price) || 10000),
-                              stock: apiProductForm.stock.trim() === '' ? null : Math.max(0, Number(apiProductForm.stock) || 0),
-                              isActive: apiProductForm.isActive,
-                            });
-                            flashNotice(`Produk "${apiProductForm.title}" disimpan ke backend.`);
-                            setApiProductForm(null);
-                            void refreshBackendAdminData();
-                          } catch (err) {
-                            flashNotice(err instanceof Error ? err.message : 'Gagal menyimpan produk backend.');
-                          }
-                        }}
-                        className="rounded-xl bg-[#222222] border border-white/10 p-3.5 grid grid-cols-1 sm:grid-cols-6 gap-2.5 text-xs"
-                      >
-                        <select
-                          value={apiProductForm.productType}
-                          onChange={(e) =>
-                            setApiProductForm((p) =>
-                              p ? { ...p, productType: e.target.value as ApiProduct['product_type'] } : p
-                            )
-                          }
-                          className="min-h-[38px] px-2.5 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
-                        >
-                          <option value="food">Food</option>
-                          <option value="kurir">Kurir</option>
-                          <option value="video">Video</option>
-                          <option value="jasa_video">Jasa Video</option>
-                        </select>
-                        <input
-                          required
-                          value={apiProductForm.title}
-                          onChange={(e) =>
-                            setApiProductForm((p) => (p ? { ...p, title: e.target.value } : p))
-                          }
-                          placeholder="Nama produk / menu"
-                          className="sm:col-span-2 min-h-[38px] px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
-                        />
-                        <input
-                          required
-                          value={apiProductForm.category}
-                          onChange={(e) =>
-                            setApiProductForm((p) => (p ? { ...p, category: e.target.value } : p))
-                          }
-                          placeholder="Kategori"
-                          className="min-h-[38px] px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
-                        />
-                        <input
-                          type="number"
-                          min="100"
-                          required
-                          value={apiProductForm.price}
-                          onChange={(e) =>
-                            setApiProductForm((p) => (p ? { ...p, price: e.target.value } : p))
-                          }
-                          placeholder="Harga (Rp)"
-                          className="min-h-[38px] px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-white tabular-nums"
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          value={apiProductForm.stock}
-                          onChange={(e) =>
-                            setApiProductForm((p) => (p ? { ...p, stock: e.target.value } : p))
-                          }
-                          placeholder="Stok"
-                          className="min-h-[38px] px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-white tabular-nums"
-                        />
-                        <input
-                          value={apiProductForm.description}
-                          onChange={(e) =>
-                            setApiProductForm((p) => (p ? { ...p, description: e.target.value } : p))
-                          }
-                          placeholder="Deskripsi singkat produk..."
-                          className="sm:col-span-4 min-h-[38px] px-3 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
-                        />
-                        <div className="sm:col-span-2 flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setApiProductForm(null)}
-                            className="min-h-[38px] px-3 rounded-lg bg-[#2E2E2E] text-white/80 font-bold"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="submit"
-                            className="min-h-[38px] px-4 rounded-lg bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold"
-                          >
-                            Simpan
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="text-white/50 border-b border-white/[0.06]">
-                          <tr>
-                            <th className="py-2 px-3 font-semibold">Tipe / Kategori</th>
-                            <th className="py-2 px-3 font-semibold">Produk</th>
-                            <th className="py-2 px-3 font-semibold text-right">Harga</th>
-                            <th className="py-2 px-3 font-semibold text-right">Stok</th>
-                            <th className="py-2 px-3 font-semibold text-right">Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.05]">
-                          {apiProducts
-                            .filter((p) => !['desain', 'jasa', 'ebook'].includes(p.product_type))
-                            .map((p) => (
-                            <tr key={p.id} className="hover:bg-white/[0.03]">
-                              <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span className="px-2 py-0.5 rounded bg-white/[0.08] uppercase text-[10px] font-bold text-white">
-                                  {p.product_type}
-                                </span>
-                                <span className="ml-1.5 text-white/55">{p.category}</span>
-                              </td>
-                              <td className="py-2.5 px-3 min-w-[180px]">
-                                <div className="font-bold text-white">{p.title}</div>
-                                <div className="text-[11px] text-white/50 truncate max-w-[260px]">{p.description}</div>
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-extrabold text-emerald-400 tabular-nums whitespace-nowrap">
-                                {formatRupiah(p.price)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right tabular-nums text-white/80 whitespace-nowrap">
-                                {p.stock === null ? '∞' : p.stock}
-                              </td>
-                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setApiProductForm({
-                                        id: p.id,
-                                        productType: p.product_type,
-                                        category: p.category,
-                                        title: p.title,
-                                        description: p.description,
-                                        price: String(p.price),
-                                        stock: p.stock === null ? '' : String(p.stock),
-                                        isActive: p.is_active,
-                                      })
-                                    }
-                                    className="min-h-[30px] px-2.5 rounded-lg bg-[#262626] hover:bg-[#343434] text-white font-bold"
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      try {
-                                        await kamojekApi.adminDeleteProduct(p.id);
-                                        flashNotice(`Produk ${p.title} dihapus dari backend.`);
-                                        void refreshBackendAdminData();
-                                      } catch (err) {
-                                        flashNotice(err instanceof Error ? err.message : 'Gagal menghapus produk.');
-                                      }
-                                    }}
-                                    className="min-h-[30px] px-2.5 rounded-lg bg-[#331E20] hover:bg-[#46272A] text-[#FCA5A5] font-bold"
-                                  >
-                                    Hapus
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                            ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {false && (
-                  <>
-                    <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-white/60">
-                    Kelola katalog <strong className="text-white">Jual Desain</strong> (tampilan aplikasi).
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingDesign(null);
-                      setDesignModalOpen(true);
-                    }}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#E51E2B] hover:bg-[#C81823] text-xs font-extrabold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Tambah Desain</span>
-                  </button>
-                </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {designCatalog.map((item) => {
-                    const isActive = item.active !== false;
-                    const stockLabel =
-                      typeof item.stock === 'number'
-                        ? item.stock === 0
-                          ? 'Stok Habis'
-                          : `Stok ${item.stock}`
-                        : 'Stok Tak Terbatas';
-                    return (
-                      <article
-                        key={item.id}
-                        className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 flex flex-col gap-3"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="w-16 h-20 rounded-xl overflow-hidden bg-[#141414] border border-white/10 shrink-0">
-                            <DesignArtworkPreview item={item} className="w-full h-full" />
-                          </div>
-                          <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[11px] text-white/50 truncate">
-                                Contoh · {item.category} · {item.formats.join(' / ')}
-                              </div>
-                              <h3 className="text-sm font-extrabold text-white mt-0.5 truncate">
-                                {item.title}
-                              </h3>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                <span
-                                  className={`px-2 py-0.5 rounded font-bold tabular-nums ${
-                                    item.stock === 0
-                                      ? 'bg-[#331E20] text-[#FCA5A5]'
-                                      : 'bg-[#242424] text-white/75'
-                                  }`}
-                                >
-                                  {stockLabel}
-                                </span>
-                                <span className="px-2 py-0.5 rounded bg-[#242424] text-white/70 truncate max-w-[175px]">
-                                  <Mail className="w-2.5 h-2.5 inline mr-1 text-emerald-400" />
-                                  {item.deliveryFileName
-                                    ? `${item.deliveryFileName}${
-                                        item.deliveryFileSizeBytes
-                                          ? ` (${formatBytesLabel(item.deliveryFileSizeBytes)})`
-                                          : ''
-                                      }`
-                                    : 'Paket simulasi otomatis'}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="shrink-0">
-                              <PromoPriceBlock
-                                price={item.price}
-                                originalPrice={item.originalPrice}
-                                promoPrice={item.promoPrice}
-                                size="sm"
-                                align="right"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDesignCatalogChange(
-                                designCatalog.map((d) =>
-                                  d.id === item.id ? { ...d, active: !isActive } : d
-                                )
-                              );
-                              onLogAdminAction(
-                                'produk',
-                                `${!isActive ? 'Aktifkan' : 'Nonaktifkan'} Desain`,
-                                item.title
-                              );
-                              flashNotice(
-                                `${item.title} ${!isActive ? 'diaktifkan' : 'dinonaktifkan'}.`
-                              );
-                            }}
-                            className={`text-xs font-bold ${
-                              isActive ? 'text-emerald-400' : 'text-white/45'
-                            }`}
-                          >
-                            {isActive ? 'Aktif (tampil)' : 'Nonaktif (disembunyikan)'}
-                          </button>
-
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDesign(item);
-                                setDesignModalOpen(true);
-                              }}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white flex items-center gap-1"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  title: 'Hapus produk desain?',
-                                  message: `Produk "${item.title}" akan dihapus dari katalog lokal.`,
-                                  onConfirm: () => {
-                                    onDesignCatalogChange(designCatalog.filter((d) => d.id !== item.id));
-                                    onLogAdminAction('produk', 'Hapus Produk Desain', item.title);
-                                    setDeleteTarget(null);
-                                    flashNotice(`Produk "${item.title}" dihapus.`);
-                                  },
-                                })
-                              }
-                              className="w-9 h-9 rounded-lg bg-[#331E20] hover:bg-[#46272A] flex items-center justify-center text-[#FCA5A5]"
-                              aria-label={`Hapus ${item.title}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* 5. JASA DESAIN */}
+      {tab === 'simulasi' && (<div className="space-y-4 text-slate-900 dark:text-white">
+<h2 className="text-lg font-bold text-slate-900 dark:text-white">Simulasi <span className="text-xs bg-amber-500 text-white px-2 py-1 rounded-full">Simulasi</span></h2>
+<p className="text-sm text-slate-700 dark:text-slate-200">Hanya bahan simulasi yang disiapkan: penumpang/driver/kurir/order/ulasan/pembayaran/dompet/promo/tarif/tim admin simulasi dan foto KTP, SIM, STNK, SKCK, foto profil/driver-kurir berlabel Simulasi dari Drive Bahan Simulasi KamOj. Data asli tidak tercampur.</p>
+<div className="grid grid-cols-2 gap-3">{[['penumpang','Masuk Simulasi Penumpang'],['driver','Masuk Simulasi Driver'],['kurir','Masuk Simulasi Kurir'],['admin','Masuk Simulasi Admin']].map(([role,label])=>(<button key={role} onClick={()=>{setSimRole(role); void loadSim();}} className="px-4 py-3 rounded-xl bg-red-600 text-white font-bold shadow">{label}</button>))}</div>
+{simRole && (<div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3"><div className="flex justify-between"><b>Simulasi {simRole}</b><button onClick={()=>setSimRole('')} className="font-bold text-red-600 dark:text-red-400">Kembali ke Admin</button></div><div className="grid grid-cols-2 gap-2">{['order-motor','order-mobil','order-kurir','order-jastip','terima','selesai','ulasan','pembayaran','dompet','promo','tarif','tim-admin'].map(f=>(<button key={f} onClick={()=>void runSim(f,simRole)} className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-sm">Jalankan Simulasi {f}</button>))}</div></div>)}
+{simMsg && <div className="bg-emerald-50 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-100 border border-emerald-300 rounded-xl p-3 text-sm font-bold">{simMsg}</div>}<div className="flex gap-2 flex-wrap"><button onClick={()=>void loadSim()} className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold">Muat Data Simulasi ({simItems.length})</button><button onClick={async()=>{for(const f of ['penumpang','driver','kurir','order-motor','order-mobil','order-kurir','order-jastip','ulasan','pembayaran','dompet','promo','tarif','tim-admin','hapus-reset']) await runSim(f,'admin');}} className="px-4 py-2 rounded-xl bg-amber-500 text-white font-bold">Jalankan Semua Simulasi</button><button onClick={async()=>{if(window.confirm('Reset simulasi? Soft delete, data asli tetap.')){await kamojekApi.adminResetSimulation(); setSimItems([]); setSimMsg('Simulasi diarsipkan (soft delete).');}}} className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold">Reset Simulasi</button></div><div className="space-y-2">{simItems.map((it:any)=>(<div key={it.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-sm flex justify-between"><span><b>{it.feature}</b> · {it.role} · {new Date(it.created_at).toLocaleString('id-ID')}</span><span className="font-bold text-amber-600 dark:text-amber-400">Simulasi</span></div>))}</div></div>)}
             {tab === 'jasa' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
@@ -4025,7 +3661,7 @@ export function AdminDashboard({
                       </button>
                     </form>
 
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -4553,7 +4189,7 @@ export function AdminDashboard({
 
                 <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] overflow-hidden">
                   {reportType === 'orders' && (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -4590,7 +4226,7 @@ export function AdminDashboard({
                   )}
 
                   {reportType === 'drivers' && (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
@@ -4617,7 +4253,7 @@ export function AdminDashboard({
                   )}
 
                   {reportType === 'payments' && (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-y-auto max-w-full">
                       <table className="w-full text-left text-xs">
                         <thead className="text-white/50 border-b border-white/[0.06]">
                           <tr>
