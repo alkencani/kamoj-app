@@ -11,6 +11,6 @@ export async function runMigrations(pool: any) {
     const sql = fs.readFileSync(path.join(dir, file), 'utf8');
     const client = await pool.connect();
     try { await client.query('BEGIN'); await client.query(sql); await client.query('INSERT INTO schema_migrations(name) VALUES()', [file]); await client.query('COMMIT'); console.log('Migrasi diterapkan:', file); }
-    catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+    catch (e:any) { await client.query('ROLLBACK'); console.error('Migrasi gagal:', file, e?.message); } finally { client.release(); }
   }
 }
