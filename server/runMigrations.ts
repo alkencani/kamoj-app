@@ -4,7 +4,7 @@ export async function runMigrations(pool: any) {
   await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
   const dir = [path.join(process.cwd(), 'database/migrations'), path.join(process.cwd(), '../database/migrations')].find((d) => fs.existsSync(d));
   if (dir === undefined) { console.error('Folder migrasi tidak ditemukan'); return; }
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql') && f.includes('supabase') === false).sort();
   for (const file of files) {
     const done = await pool.query('SELECT name FROM schema_migrations WHERE name = ', [file]);
     if (done.rows.length) continue;
