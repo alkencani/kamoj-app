@@ -863,6 +863,9 @@ export const kamojekApi = {
     return apiRequest<{ users: ApiUser[] }>(`/api/admin/users${q}`, { method: 'GET' });
   },
 
+  adminReviews() { return apiRequest<{ reviews: any[] }>('/api/admin/reviews', { method: 'GET' }); },
+  adminArchived() { return apiRequest<{ archived: any[] }>('/api/admin/archived', { method: 'GET' }); },
+  adminArchive(entityType: string, ids: string[]) { return apiRequest('/api/admin/archive', { method: 'POST', body: JSON.stringify({ entityType, ids }) }); },
   adminTeam() {
     return apiRequest<{ admins: ApiAdminMember[] }>('/api/admin/team', { method: 'GET' });
   },

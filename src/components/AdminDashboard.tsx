@@ -5,8 +5,6 @@ import {
   Users,
   Briefcase,
   BookOpen,
-  Film,
-  Clapperboard,
   SlidersHorizontal,
   Tag,
   LogOut,
@@ -103,12 +101,9 @@ import {
   PromoFormModal,
   ReviewFormModal,
   ServiceFormModal,
-  VideoItemFormModal,
-  VideoServiceFormModal,
 } from './AdminModals';
 import { DesignArtworkPreview } from './DesignArtworks';
 import { EbookCoverPreview } from './EbookArtworks';
-import { VideoArtworkPreview } from './VideoArtworks';
 import { PromoPriceBlock, ServicePromoRange } from './PromoPrice';
 import {
   ApiAdminDriver,
@@ -239,9 +234,8 @@ const ADMIN_TABS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'driver', label: 'Driver', icon: <Users className="w-4 h-4" /> },
   { id: 'pelanggan', label: 'Pelanggan', icon: <UserCheck className="w-4 h-4" /> },
   { id: 'rating', label: 'Rating & Ulasan', icon: <Star className="w-4 h-4" /> },
+    { id: 'simulasi', label: 'Simulasi Admin', icon: <Star className="w-4 h-4" /> },
   { id: 'katalog', label: 'Katalog Backend', icon: <ClipboardList className="w-4 h-4" /> },
-  { id: 'video', label: 'Produk Video', icon: <Film className="w-4 h-4" /> },
-  { id: 'jasa_video', label: 'Jasa Video', icon: <Clapperboard className="w-4 h-4" /> },
   { id: 'tarif', label: 'Tarif & Potongan', icon: <SlidersHorizontal className="w-4 h-4" /> },
   { id: 'promo', label: 'Promo', icon: <Tag className="w-4 h-4" /> },
   { id: 'laporan', label: 'Laporan & CSV', icon: <FileBarChart2 className="w-4 h-4" /> },
@@ -304,9 +298,6 @@ export function AdminDashboard({
   ebookCatalog,
   onEbookCatalogChange,
   videoCatalog,
-  onVideoCatalogChange,
-  videoServices,
-  onVideoServicesChange,
   defaultTariffs,
   foodServiceFee,
   fareBidSteps,
@@ -351,6 +342,9 @@ export function AdminDashboard({
   const [apiBusy, setApiBusy] = useState(false);
   const [apiOverview, setApiOverview] = useState<Record<string, number> | null>(null);
   const [apiUsers, setApiUsers] = useState<ApiUser[]>([]);
+  const [backendReviews, setBackendReviews] = useState<any[]>([]);
+  const [archivedKeys, setArchivedKeys] = useState<string[]>([]);
+  const archiveAdmin = async (entityType: string, ids: string[]) => { try { await kamojekApi.adminArchive(entityType, ids); } catch {} setArchivedKeys((prev) => [...prev, ...ids.map((id) => entityType + ':' + id)]); };
   const [apiAdminTeam, setApiAdminTeam] = useState<ApiAdminMember[]>([]);
   const [apiDrivers, setApiDrivers] = useState<ApiAdminDriver[]>([]);
   const [apiApplications, setApiApplications] = useState<ApiDriverApplication[]>([]);
@@ -452,10 +446,6 @@ export function AdminDashboard({
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [editingEbook, setEditingEbook] = useState<EbookItem | null>(null);
   const [ebookModalOpen, setEbookModalOpen] = useState(false);
-  const [editingVideo, setEditingVideo] = useState<VideoItem | null>(null);
-  const [videoModalOpen, setVideoModalOpen] = useState(false);
-  const [editingVideoService, setEditingVideoService] = useState<VideoServicePackage | null>(null);
-  const [videoServiceModalOpen, setVideoServiceModalOpen] = useState(false);
   const [editingPromo, setEditingPromo] = useState<AdminPromo | null>(null);
   const [promoModalOpen, setPromoModalOpen] = useState(false);
 
@@ -895,7 +885,7 @@ export function AdminDashboard({
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
     if (!q) return customerDirectory;
-    return customerDirectory.filter(
+    return customerDirectory.filter((c:any)=>c.sourceLabel==='Backend' && archivedKeys.includes('passenger:'+c.id)===false).filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
@@ -3007,376 +2997,22 @@ export function AdminDashboard({
             )}
 
             {/* 3B. RATING & ULASAN DRIVER */}
-            {tab === 'rating' && (
-              <div className="space-y-5">
-                <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 flex items-start gap-3">
-                  <Info className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
-                  <p className="text-xs text-white/75 leading-relaxed">
-                    <strong className="text-white">Data contoh &amp; simulasi lokal</strong> — atur rating tampil driver di belakang layar (override) dan moderasi ulasan pelanggan untuk layanan ojol Motor, Mobil, dan Kurir. Perubahan rating langsung tercermin di penawaran driver dan lacak order.
-                  </p>
-                </div>
-
-                {/* Summary cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4">
-                    <div className="text-[11px] font-semibold text-white/55">Total Ulasan (Simulasi)</div>
-                    <div className="text-xl font-extrabold text-white mt-1 tabular-nums">
-                      {ratingMetrics.total}
-                    </div>
-                  </div>
-                  <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4">
-                    <div className="text-[11px] font-semibold text-white/55">Ditampilkan / Disembunyikan</div>
-                    <div className="text-xl font-extrabold text-white mt-1 tabular-nums">
-                      {ratingMetrics.visibleCount}{' '}
-                      <span className="text-sm font-bold text-white/50">
-                        / {ratingMetrics.hiddenCount} disembunyikan
-                      </span>
-                    </div>
-                  </div>
-                  <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4">
-                    <div className="text-[11px] font-semibold text-white/55">Override Rating Driver</div>
-                    <div className="text-xl font-extrabold text-[#F59E0B] mt-1 tabular-nums">
-                      {ratingMetrics.overrideCount} driver
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section A: Driver Rating Override */}
-                <section className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-extrabold text-white">
-                      Pengaturan Rating Tampil Driver (Override)
-                    </h3>
-                    <p className="text-[11px] text-white/55 mt-0.5">
-                      Set rating manual antara 1.00 sampai 5.00 untuk ditampilkan ke pelanggan, atau reset ke perhitungan otomatis dari ulasan.
-                    </p>
-                  </div>
-
-                  <div className="divide-y divide-white/[0.06]">
-                    {drivers.map((d) => {
-                      const stats = getDriverReviewStats(d.name, reviews);
-                      const displayed = getDriverDisplayedRating(d, reviews);
-                      const hasOverride =
-                        typeof d.ratingOverride === 'number' && !Number.isNaN(d.ratingOverride);
-                      const draftVal =
-                        overrideDrafts[d.id] ??
-                        (hasOverride ? Number(d.ratingOverride).toFixed(2) : displayed.toFixed(2));
-
-                      return (
-                        <div
-                          key={d.id}
-                          className="py-3 first:pt-1 last:pb-1 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-white">{d.name}</span>
-                              <span className="text-[11px] text-white/50">
-                                {d.city} · {d.plate}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                  hasOverride
-                                    ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
-                                    : 'bg-white/[0.06] text-white/70'
-                                }`}
-                              >
-                                {hasOverride ? 'Override Admin' : 'Otomatis'}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-white/60">
-                              <span className="inline-flex items-center gap-1 font-bold text-white tabular-nums">
-                                <Star className="w-3.5 h-3.5 text-[#F59E0B] fill-[#F59E0B]" />
-                                Tampil: {displayed.toFixed(2)}
-                              </span>
-                              <span className="tabular-nums">
-                                Basis contoh: {d.rating.toFixed(2)}
-                              </span>
-                              <span className="tabular-nums">
-                                {stats.count > 0 && stats.average !== null
-                                  ? `Rata-rata ulasan tampil: ${stats.average.toFixed(2)} (${stats.count} ulasan)`
-                                  : 'Belum ada ulasan tampil'}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <label className="flex items-center gap-1.5 text-[11px] text-white/60">
-                              <span>Rating:</span>
-                              <input
-                                type="number"
-                                min="1"
-                                max="5"
-                                step="0.05"
-                                value={draftVal}
-                                onChange={(e) =>
-                                  setOverrideDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: e.target.value,
-                                  }))
-                                }
-                                className="w-20 min-h-[36px] px-2.5 rounded-lg bg-[#242424] border border-white/10 text-xs font-bold text-white text-right tabular-nums focus:outline-none focus:border-[#E51E2B]"
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const parsed = parseFloat(draftVal.replace(',', '.'));
-                                if (Number.isNaN(parsed)) {
-                                  flashNotice('Masukkan angka rating valid antara 1.00 dan 5.00.');
-                                  return;
-                                }
-                                const clamped = Math.round(Math.min(5, Math.max(1, parsed)) * 100) / 100;
-                                onDriversChange(
-                                  drivers.map((item) =>
-                                    item.id === d.id ? { ...item, ratingOverride: clamped } : item
-                                  )
-                                );
-                                setOverrideDrafts((prev) => ({
-                                  ...prev,
-                                  [d.id]: clamped.toFixed(2),
-                                }));
-                                onLogAdminAction('rating', `Override rating ${d.name}`, `Rating tampil diatur ke ${clamped.toFixed(2)}`);
-                                flashNotice(
-                                  `Rating tampil ${d.name} diatur ke ${clamped.toFixed(2)} (simulasi).`
-                                );
-                              }}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#E51E2B] hover:bg-[#C81823] text-xs font-extrabold text-white"
-                            >
-                              Simpan Override
-                            </button>
-                            {hasOverride && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDriversChange(
-                                    drivers.map((item) =>
-                                      item.id === d.id ? { ...item, ratingOverride: null } : item
-                                    )
-                                  );
-                                  setOverrideDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[d.id];
-                                    return next;
-                                  });
-                                  onLogAdminAction('rating', `Reset override rating ${d.name}`, 'Dikembalikan ke rata-rata otomatis');
-                                  flashNotice(
-                                    `Rating ${d.name} dikembalikan ke perhitungan otomatis.`
-                                  );
-                                }}
-                                className="min-h-[36px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white/85 flex items-center gap-1"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Reset</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {/* Section B: Customer Reviews List */}
-                <section className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <div className="relative flex-1 min-w-[200px]">
-                      <Search className="w-4 h-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        value={reviewSearch}
-                        onChange={(e) => setReviewSearch(e.target.value)}
-                        placeholder="Cari driver, pelanggan, order ID, atau komentar..."
-                        className="w-full min-h-[42px] pl-10 pr-3 rounded-xl bg-[#1A1A1A] border border-white/[0.08] text-xs text-white focus:outline-none focus:border-[#E51E2B]"
-                      />
-                    </div>
-                    <select
-                      value={reviewServiceFilter}
-                      onChange={(e) =>
-                        setReviewServiceFilter(e.target.value as 'semua' | 'motor' | 'mobil' | 'kurir')
-                      }
-                      className="min-h-[42px] px-3 rounded-xl bg-[#1A1A1A] border border-white/[0.08] text-xs text-white"
-                    >
-                      <option value="semua" className="bg-[#1A1A1A]">Semua layanan</option>
-                      <option value="motor" className="bg-[#1A1A1A]">KamOjek Motor</option>
-                      <option value="mobil" className="bg-[#1A1A1A]">KamOjek Mobil</option>
-                      <option value="kurir" className="bg-[#1A1A1A]">KamOjek Kurir</option>
-                    </select>
-                    <select
-                      value={reviewVisFilter}
-                      onChange={(e) =>
-                        setReviewVisFilter(e.target.value as 'semua' | 'visible' | 'hidden')
-                      }
-                      className="min-h-[42px] px-3 rounded-xl bg-[#1A1A1A] border border-white/[0.08] text-xs text-white"
-                    >
-                      <option value="semua" className="bg-[#1A1A1A]">Semua status tampil</option>
-                      <option value="visible" className="bg-[#1A1A1A]">Ditampilkan</option>
-                      <option value="hidden" className="bg-[#1A1A1A]">Disembunyikan</option>
-                    </select>
-                  </div>
-
-                  {filteredReviews.length === 0 ? (
-                    <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-8 text-center text-xs text-white/50">
-                      Belum ada rating atau ulasan sesuai filter ini.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {filteredReviews.map((rev) => (
-                        <article
-                          key={rev.id}
-                          className={`rounded-2xl bg-[#1A1A1A] border p-4 space-y-2.5 ${
-                            rev.hidden
-                              ? 'border-white/[0.04] opacity-75'
-                              : 'border-white/[0.07]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                <span className="font-mono text-white/50">{rev.orderId}</span>
-                                <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-white/80 font-semibold">
-                                  {rev.service === 'motor'
-                                    ? 'Motor'
-                                    : rev.service === 'mobil'
-                                      ? 'Mobil'
-                                      : 'Kurir'}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-white/60 font-medium">
-                                  {rev.isSample ? 'Data contoh / Simulasi' : 'Simulasi lokal'}
-                                </span>
-                                {rev.hidden && (
-                                  <span className="px-2 py-0.5 rounded-md bg-[#331E20] text-[#FCA5A5] font-bold">
-                                    Disembunyikan Admin
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-sm font-extrabold text-white">
-                                Driver: {rev.driverName}{' '}
-                                <span className="text-xs font-normal text-white/55">
-                                  · oleh {rev.customerName}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              {[1, 2, 3, 4, 5].map((star) => (
-                                <Star
-                                  key={star}
-                                  className={`w-4 h-4 ${
-                                    star <= rev.rating
-                                      ? 'text-[#F59E0B] fill-[#F59E0B]'
-                                      : 'text-white/20'
-                                  }`}
-                                />
-                              ))}
-                              <span className="ml-1 text-xs font-extrabold text-white tabular-nums">
-                                {rev.rating.toFixed(1)}
-                              </span>
-                            </div>
-                          </div>
-
-                          {rev.tags.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {rev.tags.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="px-2.5 py-0.5 rounded-lg bg-[#242424] border border-white/[0.07] text-[11px] font-semibold text-white/80"
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {rev.comment ? (
-                            <p className="text-xs text-white/85 leading-relaxed">
-                              &ldquo;{rev.comment}&rdquo;
-                            </p>
-                          ) : (
-                            <p className="text-[11px] italic text-white/45">
-                              Tanpa komentar tertulis.
-                            </p>
-                          )}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-                            <span className="text-[11px] text-white/45">
-                              {formatShortDate(rev.createdAt)}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setEditingReview(rev)}
-                                className="min-h-[34px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white flex items-center gap-1.5"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                                <span>Edit</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onReviewsChange(
-                                    reviews.map((item) =>
-                                      item.id === rev.id
-                                        ? { ...item, hidden: !item.hidden }
-                                        : item
-                                    )
-                                  );
-                                  onLogAdminAction(
-                                    'rating',
-                                    `${rev.hidden ? 'Tampilkan' : 'Sembunyikan'} ulasan ${rev.orderId}`,
-                                    `Driver ${rev.driverName}`
-                                  );
-                                  flashNotice(
-                                    rev.hidden
-                                      ? `Ulasan ${rev.orderId} ditampilkan kembali.`
-                                      : `Ulasan ${rev.orderId} disembunyikan.`
-                                  );
-                                }}
-                                className="min-h-[34px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white/85 flex items-center gap-1.5"
-                              >
-                                {rev.hidden ? (
-                                  <>
-                                    <Eye className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>Tampilkan</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <EyeOff className="w-3.5 h-3.5 text-[#F59E0B]" />
-                                    <span>Sembunyikan</span>
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDeleteTarget({
-                                    title: 'Hapus ulasan pelanggan?',
-                                    message: `Ulasan untuk driver "${rev.driverName}" (${rev.orderId}) akan dihapus dari daftar lokal.`,
-                                    onConfirm: () => {
-                                      onReviewsChange(
-                                        reviews.filter((item) => item.id !== rev.id)
-                                      );
-                                      onLogAdminAction('rating', `Hapus ulasan ${rev.orderId}`, `Driver ${rev.driverName}`);
-                                      setDeleteTarget(null);
-                                      flashNotice(`Ulasan ${rev.orderId} dihapus.`);
-                                    },
-                                  })
-                                }
-                                className="min-h-[34px] px-3 rounded-lg bg-[#331E20] hover:bg-[#46272A] text-xs font-bold text-[#FCA5A5] flex items-center gap-1.5"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Hapus</span>
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              </div>
-            )}
-
-            {/* 4. KATALOG BACKEND UNTUK FOOD / KURIR / VIDEO */}
-            {tab === 'katalog' && (
+      {tab === 'rating' && (
+        <div className="space-y-3">
+          <h2 className="text-lg font-bold">Rating &amp; Ulasan</h2>
+          {backendReviews.length === 0 && <div className="bg-white rounded-xl p-4 text-sm"><span className="text-xs font-bold text-amber-600">Contoh</span><div>⭐⭐⭐⭐⭐ Driver ramah, perjalanan nyaman.</div><div className="text-slate-500">Belum ada data ulasan asli dari database.</div></div>}
+          {backendReviews.filter((r:any)=>archivedKeys.includes('review:'+r.id)===false).map((r:any)=>(<div key={r.id} className="bg-white rounded-xl p-4 text-sm shadow-sm flex justify-between gap-3"><div><div className="font-bold">{r.passenger_name||'Penumpang'} → {r.driver_name||'Driver/Kurir'} · {'⭐'.repeat(Number(r.rating)||0)}</div><div>{r.comment||'-'}</div><div className="text-slate-500">Order {r.order_id} · {r.created_at?new Date(r.created_at).toLocaleString('id-ID'):''}</div></div><button onClick={()=>{if(window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).'))void archiveAdmin('review',[String(r.id)]);}} className="text-red-600 font-bold">Hapus</button></div>))}
+        </div>
+      )}
+      {tab === 'simulasi' && (
+        <div className="space-y-4">
+          <h2 className="text-lg font-bold">Mode Simulasi Admin <span className="text-xs bg-amber-500 text-white px-2 py-1 rounded-full">Simulasi</span></h2>
+          <p className="text-sm text-slate-500">Bahan tes terpisah dari data asli database. Pakai bahan ini untuk simulasi di web admin/APK resmi; data asli tidak tercampur. Reset hanya mengarsipkan simulasi (soft delete).</p>
+          {['Penumpang: daftar email+HP+sandi, tampil di tab Pelanggan','Driver/Kurir: daftar + unggah KTP/SIM/STNK/SKCK/foto, verifikasi OCR otomatis lolos/tolak','Order: buat order motor/mobil/kurir/jastip/food, terima driver, selesaikan','Ulasan: beri bintang+komentar sesudah order, tampil di Rating & Ulasan','Pembayaran & Dompet: top up, bayar, tarik saldo driver','Promo: buat kode promo, pakai saat order','Tim Admin: tambah admin2, login admin1/admin2','Hapus/Reset: tombol Hapus per data dan Reset per tab (soft delete)'].map((item) => (<div key={item} className="bg-white rounded-xl p-3 text-sm shadow-sm flex justify-between gap-3"><span>{item}</span><span className="text-xs font-bold text-amber-600">Simulasi</span></div>))}
+          <button onClick={() => { if (window.confirm('Reset simulasi? Data asli database tetap tersimpan.')) { void archiveAdmin('simulasi', ['simulasi']); } }} className="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-bold">Reset Simulasi (soft delete)</button>
+        </div>
+      )}
+                  {tab === 'katalog' && (
               <div className="space-y-4">
                 {hasBackendJwt && (
                   <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-4 space-y-4">
@@ -3989,259 +3625,7 @@ export function AdminDashboard({
             )}
 
             {/* 6B. PRODUK VIDEO */}
-            {tab === 'video' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-white/60">
-                    Kelola katalog <strong className="text-white">Jual Video</strong> (data contoh). Harga asli &amp; harga promo langsung tampil di halaman pengguna.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingVideo(null);
-                      setVideoModalOpen(true);
-                    }}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#E51E2B] hover:bg-[#C81823] text-xs font-extrabold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Tambah Video</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {videoCatalog.map((vid) => {
-                    const isActive = vid.active !== false;
-                    const stockLabel =
-                      typeof vid.stock === 'number'
-                        ? vid.stock === 0
-                          ? 'Stok Habis'
-                          : `Stok ${vid.stock}`
-                        : 'Stok Tak Terbatas';
-                    return (
-                      <article
-                        key={vid.id}
-                        className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 flex flex-col gap-3"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="w-24 aspect-video rounded-xl overflow-hidden bg-[#141414] border border-white/10 shrink-0">
-                            <VideoArtworkPreview video={vid} className="w-full h-full" />
-                          </div>
-                          <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[11px] text-white/50 tabular-nums truncate">
-                                Contoh · {vid.category} · {vid.duration} · {vid.formats.join('/')} {vid.resolution}
-                              </div>
-                              <h3 className="text-sm font-extrabold text-white mt-0.5 truncate">
-                                {vid.title}
-                              </h3>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                <span
-                                  className={`px-2 py-0.5 rounded font-bold tabular-nums ${
-                                    vid.stock === 0
-                                      ? 'bg-[#331E20] text-[#FCA5A5]'
-                                      : 'bg-[#242424] text-white/75'
-                                  }`}
-                                >
-                                  {stockLabel}
-                                </span>
-                                <span className="px-2 py-0.5 rounded bg-[#242424] text-white/70 truncate max-w-[165px]">
-                                  <Mail className="w-2.5 h-2.5 inline mr-1 text-emerald-400" />
-                                  {vid.deliveryFileName
-                                    ? `${vid.deliveryFileName}${
-                                        vid.deliveryFileSizeBytes
-                                          ? ` (${formatBytesLabel(vid.deliveryFileSizeBytes)})`
-                                          : ''
-                                      }`
-                                    : 'MP4 simulasi otomatis'}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="shrink-0">
-                              <PromoPriceBlock
-                                price={vid.price}
-                                originalPrice={vid.originalPrice}
-                                promoPrice={vid.promoPrice}
-                                size="sm"
-                                align="right"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onVideoCatalogChange(
-                                videoCatalog.map((v) =>
-                                  v.id === vid.id ? { ...v, active: !isActive } : v
-                                )
-                              );
-                              onLogAdminAction(
-                                'produk',
-                                `${!isActive ? 'Aktifkan' : 'Nonaktifkan'} Video`,
-                                vid.title
-                              );
-                              flashNotice(
-                                `${vid.title} ${!isActive ? 'diaktifkan' : 'dinonaktifkan'}.`
-                              );
-                            }}
-                            className={`text-xs font-bold ${
-                              isActive ? 'text-emerald-400' : 'text-white/45'
-                            }`}
-                          >
-                            {isActive ? 'Aktif (tampil)' : 'Nonaktif (disembunyikan)'}
-                          </button>
-
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingVideo(vid);
-                                setVideoModalOpen(true);
-                              }}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white flex items-center gap-1"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  title: 'Hapus produk video?',
-                                  message: `Video "${vid.title}" akan dihapus dari katalog lokal.`,
-                                  onConfirm: () => {
-                                    onVideoCatalogChange(videoCatalog.filter((v) => v.id !== vid.id));
-                                    onLogAdminAction('produk', 'Hapus Produk Video', vid.title);
-                                    setDeleteTarget(null);
-                                    flashNotice(`Video "${vid.title}" dihapus.`);
-                                  },
-                                })
-                              }
-                              className="w-9 h-9 rounded-lg bg-[#331E20] hover:bg-[#46272A] flex items-center justify-center text-[#FCA5A5]"
-                              aria-label={`Hapus ${vid.title}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* 6C. JASA VIDEO */}
-            {tab === 'jasa_video' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-white/60">
-                    Kelola paket <strong className="text-white">Jasa Video</strong> (data contoh). Harga asli &amp; harga promo langsung muncul di form pengguna.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingVideoService(null);
-                      setVideoServiceModalOpen(true);
-                    }}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#E51E2B] hover:bg-[#C81823] text-xs font-extrabold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Tambah Jasa Video</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {videoServices.map((pkg) => {
-                    const isActive = pkg.active !== false;
-                    return (
-                      <article
-                        key={pkg.id}
-                        className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 space-y-3"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-[11px] text-white/50">
-                              Contoh · Estimasi {pkg.etaDays}
-                            </div>
-                            <h3 className="text-base font-extrabold text-white mt-0.5 truncate">
-                              {pkg.title}
-                            </h3>
-                          </div>
-                          <div className="shrink-0">
-                            <ServicePromoRange
-                              priceMin={pkg.priceMin}
-                              priceMax={pkg.priceMax}
-                              originalPriceMin={pkg.originalPriceMin}
-                              originalPriceMax={pkg.originalPriceMax}
-                            />
-                          </div>
-                        </div>
-                        <p className="text-xs text-white/65 leading-relaxed">{pkg.description}</p>
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onVideoServicesChange(
-                                videoServices.map((s) =>
-                                  s.id === pkg.id ? { ...s, active: !isActive } : s
-                                )
-                              );
-                              onLogAdminAction('produk', `${!isActive ? 'Aktifkan' : 'Nonaktifkan'} Jasa Video`, pkg.title);
-                              flashNotice(
-                                `Paket ${pkg.title} ${!isActive ? 'diaktifkan' : 'dinonaktifkan'}.`
-                              );
-                            }}
-                            className={`text-xs font-bold ${
-                              isActive ? 'text-emerald-400' : 'text-white/45'
-                            }`}
-                          >
-                            {isActive ? 'Aktif' : 'Nonaktif'}
-                          </button>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingVideoService(pkg);
-                                setVideoServiceModalOpen(true);
-                              }}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#262626] hover:bg-[#343434] text-xs font-bold text-white flex items-center gap-1"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteTarget({
-                                  title: 'Hapus paket jasa video?',
-                                  message: `Paket "${pkg.title}" akan dihapus dari daftar lokal.`,
-                                  onConfirm: () => {
-                                    onVideoServicesChange(videoServices.filter((s) => s.id !== pkg.id));
-                                    onLogAdminAction('produk', 'Hapus Jasa Video', pkg.title);
-                                    setDeleteTarget(null);
-                                    flashNotice(`Paket "${pkg.title}" dihapus.`);
-                                  },
-                                })
-                              }
-                              className="w-9 h-9 rounded-lg bg-[#331E20] hover:bg-[#46272A] flex items-center justify-center text-[#FCA5A5]"
-                              aria-label={`Hapus ${pkg.title}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* 7. HARGA / TARIF */}
-            {tab === 'tarif' && (
+      {tab === 'tarif' && (
               <div className="space-y-5">
                 <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -4713,30 +4097,6 @@ export function AdminDashboard({
                         {formatRupiah(Math.max(...ebookCatalog.map((e) => e.price), 0))}
                       </div>
                       <div className="text-[#FF6B74] font-semibold">Ubah harga/promo →</div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('video')}
-                      className="text-left rounded-xl bg-[#222222] hover:bg-[#2A2A2A] p-3.5 space-y-1 transition-colors"
-                    >
-                      <div className="text-white/55">Produk Video ({videoCatalog.length})</div>
-                      <div className="font-extrabold text-white tabular-nums">
-                        {formatRupiah(Math.min(...videoCatalog.map((v) => v.price), 0))} –{' '}
-                        {formatRupiah(Math.max(...videoCatalog.map((v) => v.price), 0))}
-                      </div>
-                      <div className="text-[#FF6B74] font-semibold">Ubah harga/promo →</div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('jasa_video')}
-                      className="text-left rounded-xl bg-[#222222] hover:bg-[#2A2A2A] p-3.5 space-y-1 transition-colors"
-                    >
-                      <div className="text-white/55">Jasa Video ({videoServices.length})</div>
-                      <div className="font-extrabold text-white tabular-nums">
-                        {formatRupiah(Math.min(...videoServices.map((s) => s.priceMin), 0))} –{' '}
-                        {formatRupiah(Math.max(...videoServices.map((s) => s.priceMax), 0))}
-                      </div>
-                      <div className="text-[#FF6B74] font-semibold">Ubah kisaran/promo →</div>
                     </button>
                   </div>
                 </div>
@@ -6008,41 +5368,7 @@ export function AdminDashboard({
         />
       )}
 
-      {videoModalOpen && (
-        <VideoItemFormModal
-          initial={editingVideo}
-          onClose={() => setVideoModalOpen(false)}
-          onSave={(video) => {
-            const exists = videoCatalog.some((v) => v.id === video.id);
-            onVideoCatalogChange(
-              exists
-                ? videoCatalog.map((v) => (v.id === video.id ? video : v))
-                : [video, ...videoCatalog]
-            );
-            onLogAdminAction('produk', exists ? `Edit Produk Video` : `Tambah Produk Video`, `${video.title} (${video.deliveryFileName || 'MP4 simulasi'})`);
-            setVideoModalOpen(false);
-            flashNotice(`Video "${video.title}" disimpan.`);
-          }}
-        />
-      )}
 
-      {videoServiceModalOpen && (
-        <VideoServiceFormModal
-          initial={editingVideoService}
-          onClose={() => setVideoServiceModalOpen(false)}
-          onSave={(pkg) => {
-            const exists = videoServices.some((s) => s.id === pkg.id);
-            onVideoServicesChange(
-              exists
-                ? videoServices.map((s) => (s.id === pkg.id ? pkg : s))
-                : [...videoServices, pkg]
-            );
-            onLogAdminAction('produk', exists ? `Edit Jasa Video` : `Tambah Jasa Video`, pkg.title);
-            setVideoServiceModalOpen(false);
-            flashNotice(`Paket jasa video "${pkg.title}" disimpan.`);
-          }}
-        />
-      )}
 
       {promoModalOpen && (
         <PromoFormModal

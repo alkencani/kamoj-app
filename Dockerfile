@@ -27,6 +27,7 @@ RUN npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund && npm cache clean
 # Copy built frontend static assets and bundled Express server
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/dist-server ./dist-server
+COPY --from=builder --chown=node:node /app/database ./database
 
 USER node
 

@@ -43,6 +43,7 @@ async function start() {
     databaseConfigured = false;
   }
 
+  if (repo instanceof PostgresRepository) await repo.migrate();
   await syncConfiguredEnvAdmins(repo);
 
   if (config.usingEphemeralJwtSecret) {

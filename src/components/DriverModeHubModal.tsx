@@ -1,3 +1,4 @@
+import courierImg from '../assets/images/kamoj_courier_red_1798608576078.jpg';
 import React, { useState, useRef } from 'react';
 import {
   Package,
@@ -662,7 +663,7 @@ export function DriverModeHubModal({
                 >
                   <div className="flex items-center gap-3.5">
                     <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-[#16A34A] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                      <Package className="w-6 h-6" />
+                      <img src={courierImg} alt="Kurir pengiriman barang" className="w-full h-full object-cover" />
                     </div>
                     <div>
                       <h4 className="text-sm font-extrabold text-slate-900">Kurir Pengiriman Barang</h4>
