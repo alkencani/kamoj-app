@@ -542,7 +542,7 @@ export function createApp({
   );
 
   app.get('/api/digital-delivery/status', (_req, res) => {
-    res.json({ ok: true, ...getEmailIntegrationStatus(config) });
+    res.json({ ok: true, status: 'ok', service: 'kamojek-api', ...getEmailIntegrationStatus(config) });
   });
 
   app.post(
@@ -2254,7 +2254,7 @@ export function createApp({
   app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const reviews = await (repo as any).listReviews ? await (repo as any).listReviews() : []; res.json({ reviews }); }));
   app.get('/api/admin/archived', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const archived = await (repo as any).listArchived ? await (repo as any).listArchived() : []; res.json({ archived }); }));
   app.post('/api/admin/archive', authMiddleware, requireRole('admin'), asyncHandler(async (req, res) => { const entityType = String(req.body?.entityType || ''); const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [String(req.body?.id || '')].filter(Boolean); if (entityType === '' || ids.length === 0) { res.status(400).json({ error: 'entityType dan id wajib diisi.' }); return; } const archived = await (repo as any).archiveEntities(entityType, ids); res.json({ ok: true, archived, softDelete: true }); }));
-  app.patch(
+  app.get('/api/admin/simulation', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const items=await (repo as any).listSimulation(); res.json({items}); }));  app.post('/api/admin/simulation/run', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const item=await (repo as any).runSimulation(String(req.body?.feature||'simulasi'),String(req.body?.role||'admin'),req.body?.payload||{}); res.json({item}); }));  app.post('/api/admin/simulation/reset', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const archived=await (repo as any).resetSimulation(); res.json({ok:true,archived,softDelete:true}); }));  app.patch('/api/admin/reviews/:id', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const rating=Math.min(5,Math.max(1,Number(req.body?.rating)||5)); const review=await (repo as any).updateReview(String(req.params.id),rating,String(req.body?.comment||''),String((req as any).user?.id||'admin')); if(review===null){res.status(404).json({error:'Ulasan tidak ditemukan.'});return;} res.json({review}); }));  app.patch(
     '/api/admin/users/:userId',
     authMiddleware,
     requireRole('admin'),

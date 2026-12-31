@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS admin_simulation (id text PRIMARY KEY, feature text NOT NULL, role text NOT NULL, label text NOT NULL DEFAULT 'Simulasi', payload jsonb NOT NULL DEFAULT '{}'::jsonb, archived_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());

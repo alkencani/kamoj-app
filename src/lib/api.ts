@@ -427,7 +427,7 @@ export async function detectBackendAvailable(): Promise<boolean> {
         return false;
       }
       const data = (await res.json().catch(() => null)) as Partial<ApiHealthResponse> | null;
-      const ok = Boolean(data && data.service === 'kamojek-api');
+      const ok = Boolean(data && (data.service === 'kamojek-api' || data.ok === true || data.status === 'ok'));
       probedSameOriginBackend = ok;
       return ok;
     } catch {
@@ -866,6 +866,10 @@ export const kamojekApi = {
   adminReviews() { return apiRequest<{ reviews: any[] }>('/api/admin/reviews', { method: 'GET' }); },
   adminArchived() { return apiRequest<{ archived: any[] }>('/api/admin/archived', { method: 'GET' }); },
   adminArchive(entityType: string, ids: string[]) { return apiRequest('/api/admin/archive', { method: 'POST', body: JSON.stringify({ entityType, ids }) }); },
+  adminSimulation() { return apiRequest<{items:any[]}>('/api/admin/simulation',{method:'GET'}); },
+  adminRunSimulation(feature:string,role:string,payload:any) { return apiRequest<{item:any}>('/api/admin/simulation/run',{method:'POST',body:JSON.stringify({feature,role,payload})}); },
+  adminResetSimulation() { return apiRequest('/api/admin/simulation/reset',{method:'POST',body:JSON.stringify({})}); },
+  adminEditReview(id:string,rating:number,comment:string) { return apiRequest('/api/admin/reviews/'+id,{method:'PATCH',body:JSON.stringify({rating,comment})}); },
   adminTeam() {
     return apiRequest<{ admins: ApiAdminMember[] }>('/api/admin/team', { method: 'GET' });
   },
