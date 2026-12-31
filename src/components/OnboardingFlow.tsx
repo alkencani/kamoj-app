@@ -67,9 +67,9 @@ export function OnboardingFlow({
 }: OnboardingFlowProps) {
   const [step, setStep] = useState<OnboardingStep>(initialStep);
   const [slideIdx, setSlideIdx] = useState(0);
-  const [phoneInput, setPhoneInput] = useState(normalizeIdPhone(user.phone));
-  const [nameInput, setNameInput] = useState(user.name || '');
-  const [emailInput, setEmailInput] = useState(user.email || '');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [nameInput, setNameInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [emailPasswordInput, setEmailPasswordInput] = useState('');
   const [showEmailPassword, setShowEmailPassword] = useState(false);
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '']);

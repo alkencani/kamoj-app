@@ -1,3 +1,4 @@
+import { verifyDriverDocuments } from './verifyDocuments';
 import crypto from 'crypto';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
@@ -962,6 +963,8 @@ export function createApp({
         }
       }
 
+      const verification = await verifyDriverDocuments(data);
+      if (verification.ok === false) { res.status(422).json({ error: 'Verifikasi dokumen otomatis gagal: ' + verification.reasons.join('; '), verification }); return; }
       const existingUser = await repo.findUserByEmail(data.email);
       if (existingUser && existingUser.id !== optionalAuth?.sub) {
         res.status(409).json({
@@ -2248,6 +2251,9 @@ export function createApp({
     })
   );
 
+  app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const reviews = await (repo as any).listReviews ? await (repo as any).listReviews() : []; res.json({ reviews }); }));
+  app.get('/api/admin/archived', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const archived = await (repo as any).listArchived ? await (repo as any).listArchived() : []; res.json({ archived }); }));
+  app.post('/api/admin/archive', authMiddleware, requireRole('admin'), asyncHandler(async (req, res) => { const entityType = String(req.body?.entityType || ''); const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [String(req.body?.id || '')].filter(Boolean); if (entityType === '' || ids.length === 0) { res.status(400).json({ error: 'entityType dan id wajib diisi.' }); return; } const archived = await (repo as any).archiveEntities(entityType, ids); res.json({ ok: true, archived, softDelete: true }); }));
   app.patch(
     '/api/admin/users/:userId',
     authMiddleware,

@@ -1,3 +1,4 @@
+import { runMigrations } from '../runMigrations';
 import pg from 'pg';
 import { haversineKm } from '../domain.ts';
 import {
@@ -207,7 +208,8 @@ export class PostgresRepository implements DataRepository {
     });
   }
 
-  async ping(): Promise<boolean> {
+  async migrate() { await runMigrations(this.pool); }
+  async listArchived() { const r = await this.pool.query('SELECT entity_type, entity_id FROM admin_archived'); return r.rows; }  async archiveEntities(entityType: string, ids: string[]) { for (const id of ids) await this.pool.query('INSERT INTO admin_archived(entity_type, entity_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [entityType, String(id)]); return ids.length; }  async listReviews() { const r = await this.pool.query("SELECT o.id, o.order_id, o.rating, o.comment, o.created_at, u.full_name AS passenger_name, d.full_name AS driver_name FROM order_ratings o LEFT JOIN users u ON u.id=o.customer_id LEFT JOIN users d ON d.id=o.driver_id WHERE o.id::text NOT IN (SELECT entity_id FROM admin_archived WHERE entity_type='review') ORDER BY o.created_at DESC LIMIT 200"); return r.rows; }  async ping(): Promise<boolean> {
     try {
       await this.pool.query('SELECT 1');
       return true;
