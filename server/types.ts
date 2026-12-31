@@ -1,4 +1,10 @@
 export type UserRole = 'customer' | 'driver' | 'admin';
+export type AdminSubRole =
+  | 'Super Admin'
+  | 'Admin Operasional'
+  | 'Admin Keuangan'
+  | 'Admin Support';
+export const PRIMARY_SUPER_ADMIN_EMAIL = 'alkencanistore@gmail.com';
 export type DriverVehicleType = 'motor' | 'mobil' | 'kurir';
 export type DriverStatus = 'online' | 'offline' | 'sibuk';
 export type ServiceType =
@@ -40,6 +46,7 @@ export interface UserRecord {
   avatar_url?: string | null;
   password_hash: string;
   role: UserRole;
+  admin_role?: AdminSubRole | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -52,6 +59,7 @@ export interface PublicUser {
   full_name: string;
   avatar_url: string | null;
   role: UserRole;
+  admin_role?: AdminSubRole | null;
   is_active: boolean;
   created_at: string;
 }
@@ -440,7 +448,33 @@ export function toPublicUser(u: UserRecord): PublicUser {
     full_name: u.full_name,
     avatar_url: u.avatar_url ?? null,
     role: u.role,
+    admin_role: u.role === 'admin' ? u.admin_role || 'Admin Operasional' : null,
     is_active: u.is_active,
     created_at: u.created_at,
+  };
+}
+
+export interface PublicAdminUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: 'admin';
+  admin_role: AdminSubRole;
+  is_active: boolean;
+  created_at: string;
+  is_primary_super_admin: boolean;
+}
+
+export function toPublicAdminUser(u: UserRecord): PublicAdminUser {
+  const isPrimary = u.email.toLowerCase() === PRIMARY_SUPER_ADMIN_EMAIL;
+  return {
+    id: u.id,
+    email: u.email,
+    full_name: u.full_name,
+    role: 'admin',
+    admin_role: isPrimary ? 'Super Admin' : u.admin_role || 'Admin Operasional',
+    is_active: u.is_active,
+    created_at: u.created_at,
+    is_primary_super_admin: isPrimary,
   };
 }

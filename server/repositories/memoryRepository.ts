@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { haversineKm } from '../domain.ts';
 import {
+  AdminSubRole,
   AuditLogCategory,
   AuditLogRecord,
   CartItemRecord,
@@ -398,6 +399,7 @@ export class MemoryRepository implements DataRepository {
       avatar_url: null,
       password_hash: input.passwordHash,
       role: input.role,
+      admin_role: input.role === 'admin' ? input.adminRole || 'Admin Operasional' : null,
       is_active: true,
       created_at: ts,
       updated_at: ts,
@@ -451,6 +453,58 @@ export class MemoryRepository implements DataRepository {
       .filter((u) => (!filter?.role ? true : u.role === filter.role))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .map((u) => ({ ...u }));
+  }
+
+  async listAdmins(): Promise<UserRecord[]> {
+    return (await this.listUsers({ role: 'admin' })).map((user) => ({
+      ...user,
+      admin_role: user.email.toLowerCase() === 'alkencanistore@gmail.com'
+        ? 'Super Admin'
+        : user.admin_role || 'Admin Operasional',
+    }));
+  }
+
+  async updateAdminMember(
+    id: string,
+    patch: { adminRole?: AdminSubRole; isActive?: boolean }
+  ): Promise<UserRecord | null> {
+    const user = this.users.get(id);
+    if (!user || user.role !== 'admin') return null;
+    if (patch.adminRole !== undefined) user.admin_role = patch.adminRole;
+    if (patch.isActive !== undefined) user.is_active = patch.isActive;
+    user.updated_at = nowIso();
+    this.flushToFile();
+    return { ...user };
+  }
+
+  async syncAdminCredential(
+    id: string,
+    patch: {
+      role?: UserRole;
+      adminRole?: AdminSubRole;
+      isActive?: boolean;
+      passwordHash?: string;
+      fullName?: string;
+    }
+  ): Promise<UserRecord | null> {
+    const user = this.users.get(id);
+    if (!user) return null;
+    if (patch.role !== undefined) user.role = patch.role;
+    if (patch.adminRole !== undefined) user.admin_role = patch.adminRole;
+    if (patch.isActive !== undefined) user.is_active = patch.isActive;
+    if (patch.passwordHash !== undefined) user.password_hash = patch.passwordHash;
+    if (patch.fullName !== undefined) user.full_name = patch.fullName;
+    user.updated_at = nowIso();
+    this.flushToFile();
+    return { ...user };
+  }
+
+  async deleteAdminMember(id: string): Promise<boolean> {
+    const user = this.users.get(id);
+    if (!user || user.role !== 'admin') return false;
+    this.users.delete(id);
+    this.flushToFile();
+    return true;
   }
 
   async adminUpdateUser(

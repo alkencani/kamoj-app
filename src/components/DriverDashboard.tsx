@@ -870,8 +870,6 @@ export function DriverDashboard({
   if (!authenticatedDriverId) {
     return (
       <DriverLoginGate
-        drivers={drivers}
-        driverApplications={driverApplications}
         activeCityLabel={activeCityLabel}
         theme={theme}
         onToggleTheme={onToggleTheme}

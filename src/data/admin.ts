@@ -58,9 +58,9 @@ export const DRIVER_DOC_META: {
     hint: 'Foto lembar STNK kendaraan aktif yang terlihat jelas (JPG/PNG/WebP · Maks 2 MB).',
   },
   {
-    key: 'kendaraan',
-    label: 'Foto Kendaraan',
-    hint: 'Foto motor/mobil tampak depan dengan plat nomor terlihat jelas (JPG/PNG/WebP · Maks 2 MB).',
+    key: 'skck',
+    label: 'Foto SKCK',
+    hint: 'Foto SKCK yang jelas dan terbaca (JPG/PNG/WebP · Maks 2 MB).',
   },
 ];
 
@@ -471,7 +471,7 @@ export const DEFAULT_DRIVER_APPLICATIONS: DriverApplication[] = [
       ktp: null,
       sim: null,
       stnk: null,
-      kendaraan: null,
+      skck: null,
     },
     isSample: true,
   },
@@ -498,7 +498,7 @@ export const DEFAULT_DRIVER_APPLICATIONS: DriverApplication[] = [
       ktp: null,
       sim: null,
       stnk: null,
-      kendaraan: null,
+      skck: null,
     },
     isSample: true,
   },
