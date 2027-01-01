@@ -65,7 +65,7 @@ export function RouteSearchModal({
             q,
           });
           if (hasCityCenter) {
-            const delta = 0.25;
+            const delta = 0.5;
             params.set(
               'viewbox',
               `${pickup.lng - delta},${pickup.lat + delta},${pickup.lng + delta},${pickup.lat - delta}`
@@ -133,7 +133,7 @@ export function RouteSearchModal({
               });
           }
         }
-        setRemoteResults(mapped);
+        setRemoteResults(mapped.filter((r,i,a)=>a.findIndex(x=>x.id===r.id||(Math.abs(x.lat-r.lat)<0.0002&&Math.abs(x.lng-r.lng)<0.0002&&x.name===r.name))===i).slice(0,20));
       } catch {
         setRemoteResults([]);
       } finally {

@@ -89,7 +89,7 @@ export function SidebarDrawer({
     },
     {
       label: 'Kurir & Jastip',
-      icon: <ServiceLineIcon service="kurir" size={20} strokeWidth={1.85} />,
+      icon: <ServiceLineIcon service="kurir" mono size={20} strokeWidth={2} />,
       onClick: () => {
         onOpenCourier();
         onClose();

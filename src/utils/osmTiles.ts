@@ -10,17 +10,24 @@ export interface TileProvider {
 
 export const MAP_TILE_PROVIDERS: TileProvider[] = [
   {
+    name: 'OpenStreetMap',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors',
+    subdomains: '',
+    maxNativeZoom: 19,
+  },
+  {
     name: 'OpenStreetMap France',
     url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap France &copy; OpenStreetMap contributors',
     subdomains: 'abc',
-    maxNativeZoom: 20,
+    maxNativeZoom: 19,
   },
   {
     name: 'OpenStreetMap DE',
     url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap contributors',
-    maxNativeZoom: 20,
+    maxNativeZoom: 19,
   },
   {
     name: 'OpenStreetMap HOT',
@@ -28,6 +35,13 @@ export const MAP_TILE_PROVIDERS: TileProvider[] = [
     attribution: '&copy; OpenStreetMap contributors, HOT',
     subdomains: 'abc',
     maxNativeZoom: 18,
+  },
+  {
+    name: 'CARTO Voyager',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    subdomains: 'abcd',
+    maxNativeZoom: 20,
   },
   {
     name: 'Esri World Street Map',
@@ -119,7 +133,6 @@ export function attachMapTileController(
       keepBuffer: 6,
       updateWhenIdle: false,
       updateWhenZooming: false,
-      errorTileUrl: NEUTRAL_ERROR_TILE_URL,
     });
 
     layer.on('tileload', () => {
@@ -130,9 +143,9 @@ export function attachMapTileController(
       }
     });
 
-    layer.on('tileerror', () => {
+    layer.on('tileerror', (e: any) => { const img=e?.tile as HTMLImageElement|undefined; const n=Number(img?.dataset.retry||0); if(img && n<2 && img.src && img.src.indexOf('data:')!==0){img.dataset.retry=String(n+1);const u=img.src.split('?')[0];window.setTimeout(()=>{img.src=u+'?retry='+(n+1);},400*(n+1));return;}
       errorCount += 1;
-      if (loadedCount === 0 && errorCount >= 2) {
+      if (errorCount >= 3 && loadedCount < errorCount) {
         clearTimer();
         mountLayer(activeIndex + 1);
       }
@@ -140,7 +153,7 @@ export function attachMapTileController(
 
     // Fail over automatically if a provider stalls without painting tiles quickly
     timeoutId = window.setTimeout(() => {
-      if (!disposed && loadedCount === 0) {
+      if (disposed === false && loadedCount < 4) {
         mountLayer(activeIndex + 1);
       }
     }, index === 0 ? 3500 : 3500);
