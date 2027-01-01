@@ -1,4 +1,5 @@
 import { Coordinates } from '../types';
+import { readLegacyAppStateValue, stageAppStateValue } from '../lib/appStateSync';
 
 export function formatRupiah(amount: number): string {
   const rounded = Math.max(0, Math.round(amount));
@@ -49,21 +50,12 @@ export function formatPhoneDisplay(raw?: string | null): string {
 }
 
 export function loadStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
+  const stored = readLegacyAppStateValue(key);
+  return stored.found ? (stored.value as T) : fallback;
 }
 
 export function saveStorage<T>(key: string, value: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors
-  }
+  stageAppStateValue(key, value);
 }
 
 export function formatShortTime(iso: string): string {

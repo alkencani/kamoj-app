@@ -109,6 +109,10 @@ import { DesignArtworkPreview } from './DesignArtworks';
 import { EbookCoverPreview } from './EbookArtworks';
 import { PromoPriceBlock, ServicePromoRange } from './PromoPrice';
 import {
+  AdminBackendStatusMessage,
+  INITIAL_ADMIN_BACKEND_STATUS,
+} from './AdminBackendStatus';
+import {
   ApiAdminDriver,
   ApiAdminMember,
   ApiAdminSubRole,
@@ -123,7 +127,6 @@ import {
   ApiUser,
   detectBackendAvailable,
   getAuthToken,
-  isBackendConfigured,
   kamojekApi,
   setAuthToken,
 } from '../lib/api';
@@ -162,7 +165,7 @@ interface AdminDashboardProps {
   onUpdateFoodOrderStatus: (id: string, status: AdminUnifiedOrderStatus) => void;
   onUpdateDesignOrderStatus: (id: string, status: AdminUnifiedOrderStatus) => void;
 
-  // Admin-managed localStorage collections
+  // Admin-managed collections persisted per account through the app-state API.
   seedOrders: AdminSeedOrder[];
   onUpdateSeedOrderStatus: (id: string, status: AdminUnifiedOrderStatus) => void;
 
@@ -304,7 +307,7 @@ export function AdminDashboard({
   theme = 'dark',
   onToggleTheme,
 }: AdminDashboardProps) {
-  const [backendEnabled, setBackendEnabled] = useState<boolean>(() => isBackendConfigured());
+  const [backendStatus, setBackendStatus] = useState(INITIAL_ADMIN_BACKEND_STATUS);
   const activeAdminAccount = useMemo(
     () =>
       adminAccounts.find((a) => a.id === currentAdminId) ||
@@ -502,7 +505,13 @@ export function AdminDashboard({
   };
 
   React.useEffect(() => {
-    detectBackendAvailable().then(setBackendEnabled);
+    let active = true;
+    detectBackendAvailable().then((available) => {
+      if (active) setBackendStatus(available ? 'online' : 'offline');
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const refreshBackendAdminData = React.useCallback(async () => {
@@ -947,9 +956,10 @@ export function AdminDashboard({
       return;
     }
     setLoginBusy(true);
+    setBackendStatus('checking');
     try {
-      const available = await detectBackendAvailable();
-      setBackendEnabled(available);
+      const available = await detectBackendAvailable({ force: true });
+      setBackendStatus(available ? 'online' : 'offline');
       if (!available) {
         setLoginError(
           'Server backend KamOjek belum aktif/terjangkau. Login Admin wajib terhubung ke backend asli.'
@@ -970,6 +980,13 @@ export function AdminDashboard({
     } finally {
       setLoginBusy(false);
     }
+  };
+
+  const handleBackendRetry = async () => {
+    setLoginError(null);
+    setBackendStatus('checking');
+    const available = await detectBackendAvailable({ force: true });
+    setBackendStatus(available ? 'online' : 'offline');
   };
 
   const handleAdminLogout = () => {
@@ -1078,11 +1095,10 @@ export function AdminDashboard({
               </p>
             </div>
 
-            {!backendEnabled && (
-              <div className="rounded-2xl bg-[#2A1E14] border border-amber-500/40 p-3 text-xs text-amber-200 leading-relaxed">
-                Backend API belum terdeteksi di origin ini. Pastikan server Node/Express aktif dan variabel <code className="font-mono text-white">ADMIN_EMAIL</code> &amp; <code className="font-mono text-white">ADMIN_PASSWORD</code> terisi di server.
-              </div>
-            )}
+            <AdminBackendStatusMessage
+              status={backendStatus}
+              onRetry={() => void handleBackendRetry()}
+            />
 
             {loginError && (
               <div className="rounded-2xl bg-[#2A1719] border border-[#E51E2B]/50 p-3.5 flex items-start gap-2.5 text-xs text-[#FCA5A5] leading-relaxed">
@@ -1382,7 +1398,7 @@ export function AdminDashboard({
 
         {/* SCROLLABLE BODY */}
         <main className="overflow-y-auto overflow-x-auto max-h-screen flex-1 overflow-y-auto p-4 lg:p-6">
-<AdminManagePanel tab={tab} onBack={() => setTab('driver')} />
+<AdminManagePanel tab={tab} onBack={() => setTab('driver')} theme={theme} />
           <div className="max-w-6xl mx-auto space-y-5">
             {/* GLOBAL BACKEND STATUS BANNER */}
             <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-3.5 flex items-start gap-2.5 text-xs text-white/75 leading-relaxed">
@@ -2944,14 +2960,126 @@ export function AdminDashboard({
       {tab === 'rating' && (
         <div className="space-y-3">
           <h2 className="text-lg font-bold">Rating &amp; Ulasan</h2>
-          {backendReviews.length === 0 && <div className="bg-white rounded-xl p-4 text-sm text-slate-500">Belum ada data ulasan asli dari database.</div>}
-          {backendReviews.filter((r:any)=>archivedKeys.includes('review:'+r.id)===false).map((r:any)=>(<div key={r.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl p-4 text-sm shadow-sm flex justify-between gap-3"><div><div className="font-bold">{r.passenger_name||'Penumpang'} → {r.driver_name||'Driver/Kurir'} · {'⭐'.repeat(Number(r.rating)||0)}</div><div>{r.comment||'-'}</div><div className="text-slate-500">Order {r.order_id} · {r.created_at?new Date(r.created_at).toLocaleString('id-ID'):''}</div></div><button onClick={()=>{if(window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).'))void archiveAdmin('review',[String(r.id)]);}} className="text-red-600 font-bold">Hapus</button><button onClick={async()=>{const rating=Number(window.prompt('Bintang 1-5',String(r.rating))||r.rating); const comment=window.prompt('Komentar',r.comment||'')||r.comment||''; await kamojekApi.adminEditReview(String(r.id),rating,comment); await refreshBackendAdminData();}} className="text-blue-600 dark:text-blue-400 font-bold">Edit</button></div>))}
+          {backendReviews.length === 0 && (
+            <div
+              className={`rounded-xl border p-4 text-sm ${
+                theme === 'dark'
+                  ? 'bg-[#1A1A1A] border-white/10 text-white/65'
+                  : 'bg-white border-slate-200 text-slate-600'
+              }`}
+            >
+              Belum ada data ulasan asli dari database.
+            </div>
+          )}
+          {backendReviews
+            .filter((r: any) => !archivedKeys.includes(`review:${r.id}`))
+            .map((r: any) => (
+              <div
+                key={r.id}
+                className={`flex justify-between gap-3 rounded-xl border p-4 text-sm shadow-sm ${
+                  theme === 'dark'
+                    ? 'bg-[#1A1A1A] border-white/10 text-white'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <div>
+                  <div className="font-bold">
+                    {r.passenger_name || 'Penumpang'} → {r.driver_name || 'Driver/Kurir'} ·{' '}
+                    {'⭐'.repeat(Number(r.rating) || 0)}
+                  </div>
+                  <div>{r.comment || '-'}</div>
+                  <div className={theme === 'dark' ? 'text-white/55' : 'text-slate-500'}>
+                    Order {r.order_id} ·{' '}
+                    {r.created_at ? new Date(r.created_at).toLocaleString('id-ID') : ''}
+                  </div>
+                </div>
+                <button
+                  onClick={() => {
+                    if (window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).')) {
+                      void archiveAdmin('review', [String(r.id)]);
+                    }
+                  }}
+                  className="font-bold text-red-600"
+                >
+                  Hapus
+                </button>
+                <button
+                  onClick={async () => {
+                    const rating = Number(window.prompt('Bintang 1-5', String(r.rating)) || r.rating);
+                    const comment = window.prompt('Komentar', r.comment || '') || r.comment || '';
+                    await kamojekApi.adminEditReview(String(r.id), rating, comment);
+                    await refreshBackendAdminData();
+                  }}
+                  className={theme === 'dark' ? 'font-bold text-blue-400' : 'font-bold text-blue-600'}
+                >
+                  Edit
+                </button>
+              </div>
+            ))}
         </div>
       )}
-      {tab === 'simulasi' && (<div className="space-y-4 text-slate-900 dark:text-white">
-<h2 className="text-lg font-bold text-slate-900 dark:text-white">Simulasi <span className="text-xs bg-amber-500 text-white px-2 py-1 rounded-full">Simulasi</span></h2>
-<p className="text-sm text-slate-700 dark:text-slate-200">Hanya bahan simulasi yang disiapkan: penumpang/driver/kurir/order/ulasan/pembayaran/dompet/promo/tarif/tim admin simulasi dan foto KTP, SIM, STNK, SKCK, foto profil/driver-kurir berlabel Simulasi dari Drive Bahan Simulasi KamOj. Data asli tidak tercampur.</p>
-{simMsg && <div className="bg-emerald-50 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-100 border border-emerald-300 rounded-xl p-3 text-sm font-bold">{simMsg}</div>}<div className="flex gap-2 flex-wrap"><button onClick={()=>void loadSim()} className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold">Muat Data Simulasi ({simItems.length})</button><button onClick={async()=>{if(window.confirm('Reset simulasi? Soft delete, data asli tetap.')){await kamojekApi.adminResetSimulation(); setSimItems([]); setSimMsg('Simulasi diarsipkan (soft delete).');}}} className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold">Reset Simulasi</button></div><div className="space-y-2">{simItems.map((it:any)=>(<div key={it.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-sm flex justify-between"><span><b>{it.feature}</b> · {it.role} · {new Date(it.created_at).toLocaleString('id-ID')}</span><span className="font-bold text-amber-600 dark:text-amber-400">Simulasi</span></div>))}</div></div>)}
+      {tab === 'simulasi' && (
+        <div className={`space-y-4 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+          <h2 className="text-lg font-bold">
+            Simulasi <span className="rounded-full bg-amber-500 px-2 py-1 text-xs text-white">Simulasi</span>
+          </h2>
+          <p className={`text-sm ${theme === 'dark' ? 'text-white/75' : 'text-slate-700'}`}>
+            Hanya bahan simulasi yang disiapkan: penumpang/driver/kurir/order/ulasan/pembayaran/dompet/promo/tarif/tim admin simulasi dan foto KTP, SIM, STNK, SKCK, foto profil/driver-kurir berlabel Simulasi dari Drive Bahan Simulasi KamOj. Data asli tidak tercampur.
+          </p>
+          {simMsg && (
+            <div
+              className={`rounded-xl border p-3 text-sm font-bold ${
+                theme === 'dark'
+                  ? 'bg-emerald-950 border-emerald-800 text-emerald-100'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              }`}
+            >
+              {simMsg}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => void loadSim()}
+              className={`rounded-xl px-4 py-2 font-bold ${
+                theme === 'dark' ? 'bg-white text-slate-900' : 'bg-slate-900 text-white'
+              }`}
+            >
+              Muat Data Simulasi ({simItems.length})
+            </button>
+            <button
+              onClick={async () => {
+                if (window.confirm('Reset simulasi? Soft delete, data asli tetap.')) {
+                  await kamojekApi.adminResetSimulation();
+                  setSimItems([]);
+                  setSimMsg('Simulasi diarsipkan (soft delete).');
+                }
+              }}
+              className="rounded-xl bg-red-600 px-4 py-2 font-bold text-white"
+            >
+              Reset Simulasi
+            </button>
+          </div>
+          <div className="space-y-2">
+            {simItems.map((it: any) => (
+              <div
+                key={it.id}
+                className={`flex justify-between rounded-xl border p-3 text-sm ${
+                  theme === 'dark'
+                    ? 'bg-[#1A1A1A] border-white/10 text-white'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <span>
+                  <b>{it.feature}</b> · {it.role} · {new Date(it.created_at).toLocaleString('id-ID')}
+                </span>
+                <span className={`font-bold ${theme === 'dark' ? 'text-amber-400' : 'text-amber-600'}`}>
+                  Simulasi
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
             {tab === 'jasa' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">

@@ -42,7 +42,16 @@ import {
   getDriverDisplayedRating,
 } from '../data/admin';
 import { formatDistance, formatRupiah, formatShortDate, haversineKm } from '../utils/format';
-import { ApiOrder, getAuthToken, kamojekApi, setAuthToken } from '../lib/api';
+import {
+  ApiOrder,
+  getAppState,
+  getAuthToken,
+  kamojekApi,
+  setAppState,
+  setAuthToken,
+} from '../lib/api';
+import { waitForAppStateReady } from '../lib/appStateSync';
+import { createNotificationDeduper, dispatchOrderNotification } from '../lib/notifications';
 import { kamojekRealtime } from '../lib/realtime';
 import { DriverMapView } from './DriverMapView';
 import { DriverLoginGate } from './DriverLoginGate';
@@ -58,6 +67,8 @@ interface DriverDashboardProps {
   reviews: DriverReview[];
   customerRideOrders: RideOrder[];
   appCommissionPercent: number;
+  notificationSoundEnabled: boolean;
+  notificationVibrateEnabled: boolean;
   driverApplications: DriverApplication[];
   activeApplicationId: string | null;
   theme: AppTheme;
@@ -251,6 +262,8 @@ export function DriverDashboard({
   reviews,
   customerRideOrders,
   appCommissionPercent,
+  notificationSoundEnabled,
+  notificationVibrateEnabled,
   driverApplications,
   activeApplicationId,
   theme,
@@ -302,30 +315,9 @@ export function DriverDashboard({
     order: SimulatedDriverOrder;
     review: DriverReview;
   } | null>(null);
-  const [completedHistory, setCompletedHistory] = useState<SimulatedDriverOrder[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(DRIVER_SIM_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // Ignore storage read failure
-    }
-    return [];
-  });
-  const [withdrawals, setWithdrawals] = useState<DriverWalletWithdrawal[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(DRIVER_WALLET_WITHDRAWALS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // Ignore storage read failure
-    }
-    return [];
-  });
+  const [completedHistory, setCompletedHistory] = useState<SimulatedDriverOrder[]>([]);
+  const [withdrawals, setWithdrawals] = useState<DriverWalletWithdrawal[]>([]);
+  const [driverStateReady, setDriverStateReady] = useState(false);
   const [withdrawAmountDraft, setWithdrawAmountDraft] = useState('50000');
   const [withdrawPanelOpen, setWithdrawPanelOpen] = useState(false);
   const [driverChatOpen, setDriverChatOpen] = useState(false);
@@ -336,7 +328,31 @@ export function DriverDashboard({
   const [driverChatSending, setDriverChatSending] = useState(false);
 
   const seqRef = useRef(1);
+  const seenChatMessagesRef = useRef(createNotificationDeduper());
   const hasBackendToken = Boolean(authenticatedDriverId && getAuthToken());
+
+  useEffect(() => {
+    if (!hasBackendToken) return;
+    let active = true;
+    void waitForAppStateReady()
+      .then(() => getAppState())
+      .then((state) => {
+        if (!active) return;
+        const history = state[DRIVER_SIM_STORAGE_KEY];
+        const storedWithdrawals = state[DRIVER_WALLET_WITHDRAWALS_KEY];
+        if (Array.isArray(history)) setCompletedHistory(history as SimulatedDriverOrder[]);
+        if (Array.isArray(storedWithdrawals)) {
+          setWithdrawals(storedWithdrawals as DriverWalletWithdrawal[]);
+        }
+        setDriverStateReady(true);
+      })
+      .catch((error) => {
+        console.error('Gagal memuat riwayat driver dari database.', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasBackendToken]);
 
   const mapApiOrderToDriverOrder = (o: ApiOrder): SimulatedDriverOrder => {
     const svc: 'motor' | 'mobil' | 'kurir' =
@@ -380,26 +396,18 @@ export function DriverDashboard({
   };
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        DRIVER_SIM_STORAGE_KEY,
-        JSON.stringify(completedHistory.slice(0, 25))
-      );
-    } catch {
-      // Ignore storage write failure
-    }
-  }, [completedHistory]);
+    if (!hasBackendToken || !driverStateReady) return;
+    void setAppState(DRIVER_SIM_STORAGE_KEY, completedHistory.slice(0, 25)).catch((error) => {
+      console.error('Gagal menyimpan riwayat driver ke database.', error);
+    });
+  }, [completedHistory, driverStateReady, hasBackendToken]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        DRIVER_WALLET_WITHDRAWALS_KEY,
-        JSON.stringify(withdrawals.slice(0, 20))
-      );
-    } catch {
-      // Ignore storage write failure
-    }
-  }, [withdrawals]);
+    if (!hasBackendToken || !driverStateReady) return;
+    void setAppState(DRIVER_WALLET_WITHDRAWALS_KEY, withdrawals.slice(0, 20)).catch((error) => {
+      console.error('Gagal menyimpan penarikan driver ke database.', error);
+    });
+  }, [driverStateReady, hasBackendToken, withdrawals]);
 
   // Sync driver's status with local list AND backend driver status + GPS when backend JWT exists
   useEffect(() => {
@@ -480,7 +488,20 @@ export function DriverDashboard({
         typeof msg.data === 'object'
       ) {
         const d = msg.data as { id: string; sender_role: string; body: string; created_at: string };
+        if (!seenChatMessagesRef.current(d.id)) return;
         setDriverChatMessages((prev) => (prev.some((m) => m.id === d.id) ? prev : [...prev, d]));
+        if (d.sender_role !== 'driver') {
+          void dispatchOrderNotification({
+            title: 'Pesan baru dari pelanggan',
+            body: d.body,
+            orderId: msg.orderId,
+            orderType: 'ride',
+            soundEnabled: notificationSoundEnabled,
+            vibrateEnabled: notificationVibrateEnabled,
+          }).catch((error) => {
+            console.error('Gagal memutar bunyi pesan pelanggan.', error);
+          });
+        }
       }
     });
 
@@ -490,7 +511,14 @@ export function DriverDashboard({
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasBackendToken, online, activeOrder?.id, activeCityLabel]);
+  }, [
+    hasBackendToken,
+    online,
+    activeOrder?.id,
+    activeCityLabel,
+    notificationSoundEnabled,
+    notificationVibrateEnabled,
+  ]);
 
   // Load real-time chat history whenever an active backend order is opened
   useEffect(() => {

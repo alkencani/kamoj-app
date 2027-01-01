@@ -2196,6 +2196,83 @@ export function createApp({
     })
   );
 
+  const localOnlyAppStateKeys = new Set([
+    'kamoj_theme',
+    'kamoj_token',
+    'token',
+    'kamoj_v3_admin_logged_in',
+    'kamoj_v3_logged_out_gate',
+  ]);
+
+  app.get(
+    '/api/app-state',
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const state = await repo.getAppState(req.auth!.sub);
+      res.json({ state });
+    })
+  );
+
+  app.post(
+    '/api/app-state/migrate',
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const entries = req.body?.entries;
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+        res.status(400).json({ error: 'Data migrasi aplikasi tidak valid.' });
+        return;
+      }
+      const filtered = Object.fromEntries(
+        Object.entries(entries).filter(
+          ([key, value]) =>
+            key.length > 0 &&
+            key.length <= 160 &&
+            value !== undefined &&
+            !localOnlyAppStateKeys.has(key)
+        )
+      );
+      if (Object.keys(filtered).length > 100) {
+        res.status(400).json({ error: 'Terlalu banyak data migrasi aplikasi.' });
+        return;
+      }
+      const forbiddenAdminData = Object.keys(filtered).some(
+        (key) => key.startsWith('kamoj_v3_admin_') || key === 'kamoj_admin_config'
+      );
+      if (forbiddenAdminData && req.auth!.role !== 'admin') {
+        res.status(403).json({ error: 'Data admin hanya dapat dimigrasikan oleh akun admin.' });
+        return;
+      }
+      const state = await repo.migrateAppState(req.auth!.sub, filtered);
+      res.json({ state });
+    })
+  );
+
+  app.put(
+    '/api/app-state/:key',
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const key = String(req.params.key || '');
+      if (
+        !key ||
+        key.length > 160 ||
+        localOnlyAppStateKeys.has(key) ||
+        !Object.hasOwn(req.body || {}, 'value')
+      ) {
+        res.status(400).json({ error: 'Kunci dan nilai data aplikasi wajib diisi.' });
+        return;
+      }
+      if (
+        (key.startsWith('kamoj_v3_admin_') || key === 'kamoj_admin_config') &&
+        req.auth!.role !== 'admin'
+      ) {
+        res.status(403).json({ error: 'Data admin hanya dapat diubah oleh akun admin.' });
+        return;
+      }
+      await repo.setAppState(req.auth!.sub, key, req.body.value);
+      res.json({ ok: true });
+    })
+  );
+
   // --- 10. ADMIN ROUTES (role === 'admin') ---
   app.get(
     '/api/admin/overview',

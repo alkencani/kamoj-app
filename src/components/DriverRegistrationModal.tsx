@@ -235,7 +235,7 @@ export function DriverRegistrationModal({
       const dataUrl = await readAndCompressImage(file);
       let remoteUrl: string | undefined;
       try {
-        const hasBackend = await detectBackendAvailable();
+        const hasBackend = await detectBackendAvailable({ force: true });
         if (hasBackend) {
           const uploaded = await kamojekApi.uploadDriverDoc(file);
           remoteUrl = uploaded.url;
@@ -333,7 +333,7 @@ export function DriverRegistrationModal({
     setSubmitting(true);
     try {
       const reqKeys: DriverDocKey[] = ['fotoDiri', 'ktp', 'sim', 'stnk', 'skck'];
-      const hasBackend = await detectBackendAvailable();
+      const hasBackend = await detectBackendAvailable({ force: true });
       if (!hasBackend) {
         throw new Error('Server backend belum terhubung. Pendaftaran driver hanya dapat dikirim saat backend aktif.');
       }

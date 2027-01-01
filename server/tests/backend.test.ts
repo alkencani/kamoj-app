@@ -142,6 +142,52 @@ async function startTestServer(overrides: Partial<ServerConfig> = {}) {
   return { repo, api, uploadPng, baseUrl, config, close };
 }
 
+test('Authenticated app-state migration is idempotent and subsequent writes are database-backed', async () => {
+  const server = await startTestServer();
+  try {
+    assert.equal((await server.api('/api/app-state')).status, 401);
+    const login = await server.api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'admin@kamojek.test', password: 'AdminStrongTest!99' },
+    });
+    assert.equal(login.status, 200);
+    const token = login.json.token as string;
+
+    const migrated = await server.api('/api/app-state/migrate', {
+      method: 'POST',
+      token,
+      body: { entries: { 'legacy.orders': [{ id: 'old-order' }] } },
+    });
+    assert.equal(migrated.status, 200);
+    assert.deepEqual(migrated.json.state['legacy.orders'], [{ id: 'old-order' }]);
+
+    const repeatedMigration = await server.api('/api/app-state/migrate', {
+      method: 'POST',
+      token,
+      body: { entries: { 'legacy.orders': [{ id: 'stale-local-order' }] } },
+    });
+    assert.deepEqual(repeatedMigration.json.state['legacy.orders'], [{ id: 'old-order' }]);
+
+    const updated = await server.api('/api/app-state/legacy.orders', {
+      method: 'PUT',
+      token,
+      body: { value: [] },
+    });
+    assert.equal(updated.status, 200);
+    const loaded = await server.api('/api/app-state', { token });
+    assert.deepEqual(loaded.json.state['legacy.orders'], []);
+
+    const themeWrite = await server.api('/api/app-state/kamoj_theme', {
+      method: 'PUT',
+      token,
+      body: { value: 'dark' },
+    });
+    assert.equal(themeWrite.status, 400);
+  } finally {
+    await server.close();
+  }
+});
+
 test('Validation rejects coordinates outside Indonesia, sanitizes control chars, and blocks sample doc URLs', () => {
   const badCoord = createOrderSchema.safeParse({
     serviceType: 'motor',

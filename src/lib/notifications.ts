@@ -5,6 +5,7 @@ import { NotificationOrderType } from '../types';
 
 export const KAMOJ_NOTIFICATION_CHANNEL_ID = 'kamojek-order';
 export const KAMOJ_NOTIFICATION_CHANNEL_NAME = 'KamOjek Order';
+export const KAMOJ_NOTIFICATION_SILENT_CHANNEL_ID = 'kamojek-order-silent';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 export type AudioReadinessState = 'ready' | 'needs_interaction' | 'unsupported';
@@ -75,6 +76,19 @@ export function subscribeAudioStatusChange(
   };
 }
 
+export function createNotificationDeduper(limit = 512): (id: string) => boolean {
+  const seen = new Set<string>();
+  return (id: string) => {
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    if (seen.size > limit) {
+      const oldest = seen.values().next().value;
+      if (oldest) seen.delete(oldest);
+    }
+    return true;
+  };
+}
+
 /**
  * Unlocks WebAudio inside a user gesture so browser autoplay policies allow
  * subsequent order sound chimes to play reliably.
@@ -86,10 +100,10 @@ export async function unlockNotificationAudio(): Promise<boolean> {
     return false;
   }
   try {
-    if (!audioCtx) {
+    if (!audioCtx || audioCtx.state === 'closed') {
       audioCtx = new Ctor();
     }
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx.state !== 'running') {
       await audioCtx.resume();
     }
     if (audioCtx.state === 'running') {
@@ -153,6 +167,14 @@ export async function ensureAndroidOrderChannel(): Promise<void> {
       vibration: true,
       sound: 'default',
     });
+    await LocalNotifications.createChannel({
+      id: KAMOJ_NOTIFICATION_SILENT_CHANNEL_ID,
+      name: `${KAMOJ_NOTIFICATION_CHANNEL_NAME} (senyap)`,
+      description: 'Notifikasi KamOjek tanpa bunyi.',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    });
     channelEnsured = true;
   } catch {
     // Fallback cleanly to in-app banner if channel creation fails
@@ -209,10 +231,10 @@ export async function playNotificationChime(): Promise<boolean> {
   const Ctor = getAudioContextCtor();
   if (!Ctor) return false;
   try {
-    if (!audioCtx) {
+    if (!audioCtx || audioCtx.state === 'closed') {
       audioCtx = new Ctor();
     }
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx.state !== 'running') {
       await audioCtx.resume();
     }
     if (audioCtx.state !== 'running') {
@@ -341,10 +363,10 @@ export async function playOfferRingtoneTone2(): Promise<boolean> {
   const Ctor = getAudioContextCtor();
   if (!Ctor) return false;
   try {
-    if (!audioCtx) {
+    if (!audioCtx || audioCtx.state === 'closed') {
       audioCtx = new Ctor();
     }
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx.state !== 'running') {
       await audioCtx.resume();
     }
     if (audioCtx.state !== 'running') {
@@ -509,7 +531,7 @@ export async function dispatchOrderNotification(
   let soundPlayed = false;
   let vibrated = false;
 
-  if (payload.soundEnabled !== false) {
+  if (payload.soundEnabled !== false && !isNativeAndroid()) {
     soundPlayed = await playNotificationChime();
   }
   if (payload.vibrateEnabled !== false) {
@@ -530,7 +552,10 @@ export async function dispatchOrderNotification(
               id: numericId,
               title: payload.title,
               body: formattedBody,
-              channelId: KAMOJ_NOTIFICATION_CHANNEL_ID,
+              channelId:
+                payload.soundEnabled === false
+                  ? KAMOJ_NOTIFICATION_SILENT_CHANNEL_ID
+                  : KAMOJ_NOTIFICATION_CHANNEL_ID,
               schedule: { at: new Date(Date.now() + 200) },
               extra: {
                 orderId: payload.orderId || '',
@@ -541,7 +566,11 @@ export async function dispatchOrderNotification(
             },
           ],
         });
-        return { channel: 'native', soundPlayed, vibrated };
+        return {
+          channel: 'native',
+          soundPlayed: soundPlayed || (isNativeAndroid() && payload.soundEnabled !== false),
+          vibrated,
+        };
       }
     } catch {
       // Fallback to in-app notification banner

@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server server.js",
     "lint": "tsc --noEmit",
+    "test:frontend": "tsx --test src/lib/api.test.ts src/lib/notifications.test.ts src/components/AdminBackendStatus.test.tsx",
     "cap:sync": "cap sync android",
     "server:dev": "tsx watch server/index.ts",
     "server:start": "tsx server/index.ts",

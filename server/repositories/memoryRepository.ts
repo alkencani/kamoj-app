@@ -83,6 +83,7 @@ interface PersistedSnapshot {
   walletDeposits?: Array<[string, WalletDepositRecord]>;
   walletWithdrawals?: Array<[string, WalletWithdrawalRecord]>;
   walletLedger?: WalletLedgerRecord[];
+  appState?: Array<[string, unknown]>;
 }
 
 export class MemoryRepository implements DataRepository {
@@ -107,6 +108,7 @@ export class MemoryRepository implements DataRepository {
   private walletDeposits = new Map<string, WalletDepositRecord>();
   private walletWithdrawals = new Map<string, WalletWithdrawalRecord>();
   private walletLedger: WalletLedgerRecord[] = [];
+  private appState = new Map<string, unknown>();
   private persistFilePath: string | null;
 
   constructor(options?: { persistFilePath?: string }) {
@@ -167,6 +169,7 @@ export class MemoryRepository implements DataRepository {
       if (Array.isArray(parsed.walletLedger)) {
         this.walletLedger = parsed.walletLedger;
       }
+      if (Array.isArray(parsed.appState)) this.appState = new Map(parsed.appState);
       if (this.tariffs.size === 0 || this.products.size === 0 || this.promos.size === 0) {
         this.seedDefaults();
         this.flushToFile();
@@ -204,6 +207,7 @@ export class MemoryRepository implements DataRepository {
         walletDeposits: Array.from(this.walletDeposits.entries()),
         walletWithdrawals: Array.from(this.walletWithdrawals.entries()),
         walletLedger: this.walletLedger,
+        appState: Array.from(this.appState.entries()),
       };
       const tmpPath = `${this.persistFilePath}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(snapshot), 'utf8');
@@ -351,6 +355,36 @@ export class MemoryRepository implements DataRepository {
       };
       this.promos.set(promo.id, promo);
     }
+  }
+
+  async getAppState(userId: string): Promise<Record<string, unknown>> {
+    const prefix = `${userId}\u0000`;
+    const entries: Record<string, unknown> = {};
+    for (const [storedKey, value] of this.appState) {
+      if (storedKey.startsWith(prefix)) {
+        entries[storedKey.slice(prefix.length)] = JSON.parse(JSON.stringify(value));
+      }
+    }
+    return entries;
+  }
+
+  async migrateAppState(
+    userId: string,
+    entries: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    for (const [key, value] of Object.entries(entries)) {
+      const storedKey = `${userId}\u0000${key}`;
+      if (!this.appState.has(storedKey)) {
+        this.appState.set(storedKey, JSON.parse(JSON.stringify(value)));
+      }
+    }
+    this.flushToFile();
+    return this.getAppState(userId);
+  }
+
+  async setAppState(userId: string, key: string, value: unknown): Promise<void> {
+    this.appState.set(`${userId}\u0000${key}`, JSON.parse(JSON.stringify(value)));
+    this.flushToFile();
   }
 
   async ping(): Promise<boolean> {
