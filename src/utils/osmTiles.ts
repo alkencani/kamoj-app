@@ -10,13 +10,6 @@ export interface TileProvider {
 
 export const MAP_TILE_PROVIDERS: TileProvider[] = [
   {
-    name: 'CARTO Voyager',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-    subdomains: 'abcd',
-    maxNativeZoom: 20,
-  },
-  {
     name: 'OpenStreetMap France',
     url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap France &copy; OpenStreetMap contributors',
