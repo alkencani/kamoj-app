@@ -107,7 +107,7 @@ export function DriverModeHubModal({
   onOpenLogin,
   onExitToCustomer,
   activeCityLabel,
-  userDefaults,
+  userDefaults: _userDefaults,
   onSubmitApplication,
 }: DriverModeHubModalProps) {
   const [flowState, setFlowState] = useState<'hub' | 'vehicle_select' | 'pengemudi_wizard' | 'kurir_wizard' | 'success'>('hub');
@@ -117,25 +117,38 @@ export function DriverModeHubModal({
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
 
   // Form Data States for Pengemudi (6 steps) & Kurir (3 steps)
-  const [formData, setFormData] = useState({
-    firstName: userDefaults.name.split(' ')[0] || '',
-    fullName: userDefaults.name || '',
-    birthDate: '1995-05-12',
-    phone: userDefaults.phone || '',
-    email: userDefaults.email || '',
+  // Semua kolom kosong sebelum diisi pengguna: tidak ada data login,
+  // contoh, atau dummy yang terisi otomatis, pernyataan tidak tercentang.
+  const emptyForm = () => ({
+    firstName: '',
+    fullName: '',
+    birthDate: '',
+    phone: '',
+    email: '',
     nik: '',
     address: '',
     simNumber: '',
-    simExpiry: '2028-12-31',
-    skckExpiry: '2028-06-30',
-    vehicleBrand: 'Honda Vario / Toyota Calya',
-    vehiclePlate: 'B 1234 KMO',
-    vehicleYear: '2023',
-    vehicleColor: 'Hitam',
-    bankName: 'BCA / QRIS',
-    bankAccount: '1234567890',
-    agreed: true,
+    simExpiry: '',
+    skckExpiry: '',
+    vehicleBrand: '',
+    vehiclePlate: '',
+    vehicleYear: '',
+    vehicleColor: '',
+    bankName: '',
+    bankAccount: '',
+    agreed: false,
   });
+  const [formData, setFormData] = useState(emptyForm);
+  const resetForm = () => {
+    setFormData(emptyForm());
+    setPassword('');
+    setConfirmPassword('');
+    setDocuments(emptyDocuments());
+    rawFilesRef.current = {};
+    setDocErrors({});
+    setStepError(null);
+    setCurrentStep(1);
+  };
 
   // Credential states kept strictly in component memory (never stored in localStorage)
   const [password, setPassword] = useState('');
@@ -354,6 +367,41 @@ export function DriverModeHubModal({
     if (password !== confirmPassword) {
       return 'Konfirmasi kata sandi tidak cocok.';
     }
+    if (formData.address.trim().length < 8) {
+      return 'Alamat domisili lengkap wajib diisi.';
+    }
+    return null;
+  };
+
+  const validateVehicle = (): string | null => {
+    if (!formData.vehiclePlate.trim() || !formData.vehicleBrand.trim()) {
+      return 'Plat nomor dan merek/model kendaraan wajib diisi.';
+    }
+    if (!/^(199\d|20[0-2]\d)$/.test(formData.vehicleYear.trim())) {
+      return 'Tahun kendaraan wajib 4 digit yang valid.';
+    }
+    if (!formData.vehicleColor.trim()) {
+      return 'Warna kendaraan wajib diisi.';
+    }
+    if (!documents.stnk || !documents.skck) {
+      return 'Foto STNK dan foto SKCK asli wajib diunggah.';
+    }
+    if (!formData.skckExpiry || new Date(formData.skckExpiry) < new Date()) {
+      return 'Masa berlaku SKCK wajib diisi dan belum kedaluwarsa.';
+    }
+    return null;
+  };
+
+  const validateBank = (): string | null => {
+    if (!formData.bankName.trim()) {
+      return 'Nama bank / e-wallet wajib diisi.';
+    }
+    if (formData.bankAccount.replace(/\D/g, '').length < 8) {
+      return 'Nomor rekening/QRIS wajib diisi dengan benar.';
+    }
+    if (!formData.agreed) {
+      return 'Pernyataan kebenaran data wajib disetujui.';
+    }
     return null;
   };
 
@@ -376,18 +424,14 @@ export function DriverModeHubModal({
           return;
         }
       } else if (currentStep === 3) {
-        if (!formData.simNumber.trim() || !formData.simExpiry || !documents.sim) {
-          setStepError('Nomor SIM, masa berlaku, dan foto SIM asli wajib diisi/diunggah.');
+        if (!formData.simNumber.trim() || !formData.simExpiry || new Date(formData.simExpiry) < new Date() || !documents.sim) {
+          setStepError('Nomor SIM, masa berlaku yang belum kedaluwarsa, dan foto SIM asli wajib diisi/diunggah.');
           return;
         }
       } else if (currentStep === 4) {
-        if (
-          !formData.vehiclePlate.trim() ||
-          !formData.vehicleBrand.trim() ||
-          !documents.stnk ||
-          !documents.skck
-        ) {
-          setStepError('Plat nomor, merek kendaraan, foto STNK, dan foto SKCK wajib diisi/diunggah.');
+        const vehicleErr = validateVehicle();
+        if (vehicleErr) {
+          setStepError(vehicleErr);
           return;
         }
       } else if (currentStep === 5) {
@@ -396,8 +440,9 @@ export function DriverModeHubModal({
           return;
         }
       } else if (currentStep === 6) {
-        if (!formData.bankAccount.trim() || !formData.agreed) {
-          setStepError('Nomor rekening/QRIS wajib diisi dan pernyataan harus disetujui.');
+        const bankErr = validateBank();
+        if (bankErr) {
+          setStepError(bankErr);
           return;
         }
       }
@@ -424,8 +469,9 @@ export function DriverModeHubModal({
           return;
         }
       } else if (currentStep === 3) {
-        if (!formData.vehiclePlate.trim() || !documents.stnk || !documents.skck) {
-          setStepError('Plat kendaraan, foto STNK, dan foto SKCK kurir wajib diisi/diunggah.');
+        const vehicleErr = validateVehicle() || validateBank();
+        if (vehicleErr) {
+          setStepError(vehicleErr);
           return;
         }
       }
@@ -453,7 +499,7 @@ export function DriverModeHubModal({
       const cleanNik = formData.nik.replace(/\D/g, '');
       const cleanEmail = formData.email.trim().toLowerCase();
       const serviceType = type === 'kurir' ? 'kurir' : selectedVehicleType;
-      const resolvedAddress = formData.address.trim() || `Domisili ${activeCityLabel}`;
+      const resolvedAddress = formData.address.trim();
 
       const hasBackend = await detectBackendAvailable({ force: true });
       if (!hasBackend) {
@@ -655,8 +701,7 @@ export function DriverModeHubModal({
                   type="button"
                   onClick={() => {
                     setSelectedVehicleType('motor');
-                    setCurrentStep(1);
-                    setStepError(null);
+                    resetForm();
                     setFlowState('kurir_wizard');
                   }}
                   className="w-full text-left rounded-3xl bg-white hover:bg-slate-50 border border-slate-200/80 p-4.5 flex items-center justify-between gap-4 transition-all shadow-xs group"
@@ -782,8 +827,7 @@ export function DriverModeHubModal({
               <button
                 type="button"
                 onClick={() => {
-                  setCurrentStep(1);
-                  setStepError(null);
+                  resetForm();
                   setFlowState('pengemudi_wizard');
                 }}
                 className="w-full min-h-[50px] rounded-2xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-sm shadow-[0_4px_14px_rgba(22,163,74,0.3)] transition-colors kamoj-keep-white mt-4"
@@ -1018,7 +1062,7 @@ export function DriverModeHubModal({
 
                   {currentStep === 4 && (
                     <div className="space-y-3.5">
-                      <h3 className="text-base font-extrabold text-slate-900">4. Dokumen Kendaraan</h3>
+                      <h3 className="text-base font-extrabold text-slate-900">4. Kendaraan, STNK &amp; SKCK</h3>
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold text-slate-700">Plat Nomor Kendaraan *</span>
                         <input
@@ -1039,18 +1083,32 @@ export function DriverModeHubModal({
                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]"
                         />
                       </label>
+                      <div className="grid grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Tahun Kendaraan *</span>
+                        <input type="text" value={formData.vehicleYear} onChange={(e) => setFormData({ ...formData, vehicleYear: e.target.value })} placeholder="mis. 2023" inputMode="numeric" maxLength={4} className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Warna Kendaraan *</span>
+                        <input type="text" value={formData.vehicleColor} onChange={(e) => setFormData({ ...formData, vehicleColor: e.target.value })} placeholder="mis. Hitam"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      </div>
                       {renderDocUploadBox('stnk', {
                         title: 'Foto STNK Aktif *',
                       })}
                       {renderDocUploadBox('skck', {
-                        title: 'Foto Kendaraan Tampak Depan *',
+                        title: 'Foto SKCK Aktif *',
                       })}
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Masa Berlaku SKCK *</span>
+                        <input type="date" value={formData.skckExpiry} onChange={(e) => setFormData({ ...formData, skckExpiry: e.target.value })} placeholder=""  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
                     </div>
                   )}
 
                   {currentStep === 5 && (
                     <div className="space-y-3.5">
-                      <h3 className="text-base font-extrabold text-slate-900">5. Dokumen Pribadi (KTP)</h3>
+                      <h3 className="text-base font-extrabold text-slate-900">5. Dokumen Pribadi (KTP &amp; SKCK)</h3>
                       {renderDocUploadBox('ktp', {
                         title: 'Foto KTP / Identitas Resmi *',
                       })}
@@ -1060,13 +1118,17 @@ export function DriverModeHubModal({
                   {currentStep === 6 && (
                     <div className="space-y-3.5">
                       <h3 className="text-base font-extrabold text-slate-900">6. Rekening &amp; Verifikasi Akhir</h3>
+<label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Nama Bank / E-Wallet *</span>
+                        <input type="text" value={formData.bankName} onChange={(e) => setFormData({ ...formData, bankName: e.target.value })} placeholder="mis. BCA / DANA"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold text-slate-700">Nomor Rekening / QRIS *</span>
                         <input
                           type="text"
                           value={formData.bankAccount}
                           onChange={(e) => setFormData({ ...formData, bankAccount: e.target.value })}
-                          placeholder="BCA 1234567890"
+                          placeholder="Nomor rekening / QRIS"
                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]"
                         />
                       </label>
@@ -1147,7 +1209,11 @@ export function DriverModeHubModal({
                           className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900"
                         />
                       </label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+<label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Alamat Domisili Lengkap *</span>
+                        <input type="text" value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} placeholder="Alamat lengkap sesuai domisili"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
                           <span className="block text-xs font-semibold text-slate-700">Kata Sandi Akun *</span>
                           <div className="flex items-center px-3 rounded-xl bg-slate-100 border border-slate-200">
@@ -1220,7 +1286,7 @@ export function DriverModeHubModal({
 
                   {currentStep === 3 && (
                     <div className="space-y-3.5">
-                      <h3 className="text-base font-extrabold text-slate-900">3. Kendaraan &amp; Dokumen Kurir</h3>
+                      <h3 className="text-base font-extrabold text-slate-900">3. Kendaraan, STNK, SKCK &amp; Rekening</h3>
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold text-slate-700">Plat Kendaraan Kurir *</span>
                         <input
@@ -1231,12 +1297,42 @@ export function DriverModeHubModal({
                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono font-bold uppercase text-slate-900"
                         />
                       </label>
+<label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Merek &amp; Model Kendaraan *</span>
+                        <input type="text" value={formData.vehicleBrand} onChange={(e) => setFormData({ ...formData, vehicleBrand: e.target.value })} placeholder="mis. Honda Vario"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <div className="grid grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Tahun Kendaraan *</span>
+                        <input type="text" value={formData.vehicleYear} onChange={(e) => setFormData({ ...formData, vehicleYear: e.target.value })} placeholder="mis. 2023" inputMode="numeric" maxLength={4} className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Warna Kendaraan *</span>
+                        <input type="text" value={formData.vehicleColor} onChange={(e) => setFormData({ ...formData, vehicleColor: e.target.value })} placeholder="mis. Hitam"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      </div>
                       {renderDocUploadBox('stnk', {
                         title: 'Foto STNK *',
                       })}
                       {renderDocUploadBox('skck', {
-                        title: 'Foto Kendaraan Kurir *',
+                        title: 'Foto SKCK Kurir Aktif *',
                       })}
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Masa Berlaku SKCK *</span>
+                        <input type="date" value={formData.skckExpiry} onChange={(e) => setFormData({ ...formData, skckExpiry: e.target.value })} placeholder=""  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Nama Bank / E-Wallet *</span>
+                        <input type="text" value={formData.bankName} onChange={(e) => setFormData({ ...formData, bankName: e.target.value })} placeholder="mis. BCA / DANA"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Nomor Rekening / QRIS *</span>
+                        <input type="text" value={formData.bankAccount} onChange={(e) => setFormData({ ...formData, bankAccount: e.target.value })} placeholder="Nomor rekening / QRIS"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
+                      </label>
+                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-2.5">
+                        <input type="checkbox" checked={formData.agreed} onChange={(e) => setFormData({ ...formData, agreed: e.target.checked })} className="mt-1" />
+                        <span className="text-xs text-slate-700 leading-relaxed">Saya menyatakan seluruh data dan dokumen yang diunggah adalah benar milik saya pribadi dan siap mematuhi syarat ketentuan Mitra KamOjek.</span>
+                      </div>
                     </div>
                   )}
                 </>

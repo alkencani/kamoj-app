@@ -75,7 +75,20 @@ async function startTestServer(overrides: Partial<ServerConfig> = {}) {
   const dirs = makeTestDirs();
   const repo = new MemoryRepository();
   const config = makeTestConfig(dirs, overrides);
-  const app = createApp({ config, repo, storageMode: 'memory' });
+  const app = createApp({
+    config,
+    repo,
+    storageMode: 'memory',
+    // Dokumen tes berupa PNG 1x1: OCR asli menolaknya (422, benar di
+    // produksi). Tes alur pendaftaran memakai verifier lolos; penolakan
+    // OCR diuji terpisah lewat bahan dokumen nyata.
+    verifyDocuments: async () => ({
+      ok: true,
+      reasons: [],
+      engineError: false,
+      details: {},
+    }),
+  });
   const server = http.createServer(app);
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1465,7 +1478,20 @@ test('Wallet deposit webhook enforces secret header and credits balance only onc
       await close();
     }
   });
-  const app = createApp({ config, repo, storageMode: 'memory' });
+  const app = createApp({
+    config,
+    repo,
+    storageMode: 'memory',
+    // Dokumen tes berupa PNG 1x1: OCR asli menolaknya (422, benar di
+    // produksi). Tes alur pendaftaran memakai verifier lolos; penolakan
+    // OCR diuji terpisah lewat bahan dokumen nyata.
+    verifyDocuments: async () => ({
+      ok: true,
+      reasons: [],
+      engineError: false,
+      details: {},
+    }),
+  });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();

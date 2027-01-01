@@ -23,8 +23,8 @@ const RATING_LABELS: Record<number, string> = {
 };
 
 export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalProps) {
-  const [stars, setStars] = useState<1 | 2 | 3 | 4 | 5>(5);
-  const [selectedTags, setSelectedTags] = useState<string[]>(['Ramah']);
+  const [stars, setStars] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
@@ -38,6 +38,7 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (stars === 0) return;
     onSubmit({
       orderId: order.id,
       rating: stars,
@@ -48,8 +49,8 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
   };
 
   const handleDone = () => {
-    setStars(5);
-    setSelectedTags(['Ramah']);
+    setStars(0);
+    setSelectedTags([]);
     setComment('');
     setSubmitted(false);
     onClose();
@@ -196,7 +197,7 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
                   })}
                 </div>
                 <div className="text-xs font-extrabold text-[#F59E0B] tabular-nums">
-                  {stars}/5 · {RATING_LABELS[stars]}
+                  {stars === 0 ? 'Pilih bintang dulu' : `${stars}/5 · ${RATING_LABELS[stars]}`}
                 </div>
               </div>
 
@@ -260,7 +261,8 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 min-h-[50px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
+                  disabled={stars === 0}
+                  className="flex-1 min-h-[50px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] disabled:opacity-40 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
                 >
                   Kirim Rating
                 </button>

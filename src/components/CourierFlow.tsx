@@ -65,6 +65,10 @@ export function CourierDetailsSheet({
       setErrorMsg('Tulis daftar barang atau makanan yang dititip belikan.');
       return;
     }
+    if (!isJastip && !details.comment.trim()) {
+      setErrorMsg('Tulis isi paket yang dikirim (jenis barang & perkiraan berat).');
+      return;
+    }
     if (!isValidIdPhone(details.senderPhone)) {
       setErrorMsg('Nomor ponsel pengirim belum valid.');
       return;
@@ -379,7 +383,7 @@ export function CourierDetailsSheet({
                 maxLength={200}
                 value={details.comment}
                 onChange={(e) => setDetails((d) => ({ ...d, comment: e.target.value }))}
-                placeholder="Komentar untuk kurir"
+                placeholder={isJastip ? "Komentar untuk kurir" : "Isi paket: jenis barang & perkiraan berat *"}
                 className="w-full px-4 py-3 rounded-2xl bg-[#262626] text-sm text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#E51E2B]/60 resize-none"
               />
               <div className="flex items-center justify-between text-[11px] text-white/45 mt-1 px-1">

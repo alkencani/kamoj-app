@@ -518,7 +518,7 @@ export function AdminDashboard({
     if (!adminLoggedIn || !getAuthToken()) return;
     setApiBusy(true);
     try {
-      const [ov, us, team, dr, ap, or, tr, pr, pm, py, al] = await Promise.all([
+      const [ov, us, team, dr, ap, or, tr, pr, pm, py, al, rv, ar, sm] = await Promise.all([
         kamojekApi.adminOverview(),
         kamojekApi.adminUsers(),
         kamojekApi.adminTeam(),
@@ -530,6 +530,9 @@ export function AdminDashboard({
         kamojekApi.adminPromos(),
         kamojekApi.adminPayments(),
         kamojekApi.adminAuditLogs(undefined, 120),
+        kamojekApi.adminReviews().catch(() => ({ reviews: [] })),
+        kamojekApi.adminArchived().catch(() => ({ archived: [] })),
+        kamojekApi.adminSimulation().catch(() => ({ items: [] })),
       ]);
       setApiOverview(ov.overview);
       setApiUsers(us.users);
@@ -542,6 +545,13 @@ export function AdminDashboard({
       setApiPromos(pm.promos.filter((promo) => isAdminService(promo.service_scope)));
       setApiPayments(py.payments);
       setApiAuditLogs(al.logs);
+      setBackendReviews(rv.reviews || []);
+      setArchivedKeys(
+        (ar.archived || []).map(
+          (x: any) => `${x.entity_type || x.entityType}:${x.entity_id || x.entityId || x.id}`
+        )
+      );
+      setSimItems(sm.items || []);
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : 'Gagal memuat data admin dari backend.');
     } finally {
@@ -3070,7 +3080,24 @@ export function AdminDashboard({
                 }`}
               >
                 <span>
-                  <b>{it.feature}</b> · {it.role} · {new Date(it.created_at).toLocaleString('id-ID')}
+                  <b>{it.feature}</b> · {it.role} · {formatShortDate(it.created_at)}
+                  {it.payload && typeof it.payload === 'object' && (
+                    <span className="block text-xs opacity-80 mt-0.5">
+                      {[
+                        it.payload.kode,
+                        it.payload.layanan,
+                        it.payload.jemput && it.payload.tujuan
+                          ? `${it.payload.jemput} → ${it.payload.tujuan}`
+                          : null,
+                        it.payload.jarakKm ? `${it.payload.jarakKm} km` : null,
+                        it.payload.tarif ? formatRupiah(it.payload.tarif) : null,
+                        it.payload.pembayaran,
+                        it.payload.status,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  )}
                 </span>
                 <span className={`font-bold ${theme === 'dark' ? 'text-amber-400' : 'text-amber-600'}`}>
                   Simulasi
