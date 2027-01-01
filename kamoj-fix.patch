@@ -1,0 +1,1795 @@
+From 2e749028a56d878243baa3ecfcbc58c01ab219b8 Mon Sep 17 00:00:00 2001
+From: Scout <alkencanistore@gmail.com>
+Date: Fri, 1 Jan 2027 12:22:27 +0000
+Subject: [PATCH 1/4] Perbaiki daftar mitra, kolom kosong, SKCK, order dan
+ admin
+
+- OCR dokumen: folder upload yang benar, worker bersama, timeout klien
+  120 detik, kegagalan mesin OCR diteruskan ke admin bukan 500
+- Form daftar driver/kurir semua kolom kosong, label SKCK benar,
+  validasi alamat/kendaraan/rekening/pernyataan, akun login dipakai ulang
+- Kode order satu dari QRIS sampai riwayat, rating kosong sebelum dipilih
+- Pencarian tempat semua daftar urut terdekat, kurir wajib tujuan dulu,
+  kota tidak dobel, Escape menutup menu/modal
+- Admin: rating tidak dobel di Driver, refresh memuat ulasan/arsip/
+  simulasi, jam tampil WIB
+- Docker: folder upload bisa ditulis user node
+---
+ .gitignore                                 |   3 +
+ Dockerfile                                 |   3 +
+ server/app.ts                              |  31 ++-
+ server/repositories/memoryRepository.ts    |  17 +-
+ server/repositories/postgresRepository.ts  |  52 +++--
+ server/tests/backend.test.ts               |  30 ++-
+ server/verifyDocuments.ts                  | 216 ++++++++++++++++++++-
+ src/App.tsx                                |  61 +++++-
+ src/components/AdminDashboard.tsx          |  12 +-
+ src/components/AdminManagePanel.tsx        |   2 +-
+ src/components/CityPickerModal.tsx         |  12 +-
+ src/components/DriverModeHubModal.tsx      | 178 +++++++++++++----
+ src/components/DriverRegistrationModal.tsx |  21 +-
+ src/components/RideRatingModal.tsx         |  14 +-
+ src/components/RouteSearchModal.tsx        |  22 ++-
+ src/lib/api.ts                             |  13 +-
+ src/utils/format.ts                        |  23 ++-
+ 17 files changed, 595 insertions(+), 115 deletions(-)
+
+diff --git a/.gitignore b/.gitignore
+index 5a86d2a..d30e679 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,3 +6,6 @@ coverage/
+ *.log
+ .env*
+ !.env.example
++.kamojek-uploads/
++.kamojek-data/
++*.traineddata
+diff --git a/Dockerfile b/Dockerfile
+index 8a6de5d..5dd32ab 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -29,6 +29,9 @@ COPY --from=builder --chown=node:node /app/dist ./dist
+ COPY --from=builder --chown=node:node /app/dist-server ./dist-server
+ COPY --from=builder --chown=node:node /app/database ./database
+ 
++# Upload dokumen mitra + cache bahasa OCR ditulis saat runtime oleh user node
++RUN mkdir -p /app/.kamojek-uploads /app/.kamojek-data && chown -R node:node /app/.kamojek-uploads /app/.kamojek-data /app
++
+ USER node
+ 
+ # Railway dynamically assigns PORT; server listens on 0.0.0.0 and process.env.PORT
+diff --git a/server/app.ts b/server/app.ts
+index 00ada55..bafc627 100644
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -1,4 +1,7 @@
+-import { verifyDriverDocuments } from './verifyDocuments';
++import {
++  verifyDriverDocuments,
++  type DriverDocumentVerification,
++} from './verifyDocuments';
+ import crypto from 'crypto';
+ import cors from 'cors';
+ import express, { NextFunction, Request, Response } from 'express';
+@@ -120,6 +123,11 @@ export interface CreateAppOptions {
+   databaseConfigured?: boolean;
+   staticDir?: string;
+   hub?: OrderEventHub;
++  /** Hanya untuk tes: produksi selalu memakai OCR asli. */
++  verifyDocuments?: (
++    data: Parameters<typeof verifyDriverDocuments>[0],
++    uploadDir?: string
++  ) => Promise<DriverDocumentVerification>;
+ }
+ 
+ const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|json|webmanifest|txt|xml)$/i;
+@@ -149,6 +157,7 @@ export function createApp({
+   databaseConfigured,
+   staticDir,
+   hub: injectedHub,
++  verifyDocuments: injectedVerifyDocuments,
+ }: CreateAppOptions) {
+   const app = express();
+   const hub = injectedHub || new OrderEventHub();
+@@ -963,8 +972,22 @@ export function createApp({
+         }
+       }
+ 
+-      const verification = await verifyDriverDocuments(data);
+-      if (verification.ok === false) { res.status(422).json({ error: 'Verifikasi dokumen otomatis gagal: ' + verification.reasons.join('; '), verification }); return; }
++      const verification = await (injectedVerifyDocuments || verifyDriverDocuments)(data, storageConfig.uploadDir);
++      if (verification.reasons.length > 0) {
++        res.status(422).json({
++          error: 'Verifikasi dokumen otomatis gagal: ' + verification.reasons.join('; '),
++          verification,
++        });
++        return;
++      }
++      if (verification.engineError) {
++        // Mesin OCR gagal (bukan dokumen salah): aplikasi tetap masuk
++        // berstatus menunggu agar admin memeriksa dokumen aslinya.
++        logError('OCR dokumen mitra gagal, aplikasi diteruskan ke admin', {
++          email: data.email,
++          serviceType: data.serviceType,
++        });
++      }
+       const existingUser = await repo.findUserByEmail(data.email);
+       if (existingUser && existingUser.id !== optionalAuth?.sub) {
+         res.status(409).json({
+@@ -3711,7 +3734,7 @@ app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler
+         return;
+       }
+       if (err.code === '23505') {
+-        res.status(409).json({ error: 'Data sudah terdaftar.' });
++        res.status(409).json({ error: 'Email atau nomor plat sudah terdaftar. Gunakan data lain atau masuk dengan akun yang sudah ada.' });
+         return;
+       }
+       if (
+diff --git a/server/repositories/memoryRepository.ts b/server/repositories/memoryRepository.ts
+index a643cb2..9449703 100644
+--- a/server/repositories/memoryRepository.ts
++++ b/server/repositories/memoryRepository.ts
+@@ -705,18 +705,29 @@ export class MemoryRepository implements DataRepository {
+     driverProfile: DriverProfileRecord;
+   }> {
+     const existing = await this.findUserByEmail(input.email);
+-    if (existing) {
++    if (existing && existing.id !== input.userId) {
+       throw Object.assign(new Error('Email sudah terdaftar.'), { code: '23505' });
+     }
+     const plateUpper = input.plateNumber.toUpperCase();
+     for (const d of this.drivers.values()) {
+-      if (d.plate_number.toUpperCase() === plateUpper) {
++      if (d.user_id !== input.userId && d.plate_number.toUpperCase() === plateUpper) {
+         throw Object.assign(new Error('Nomor plat sudah terdaftar.'), { code: '23505' });
+       }
+     }
+ 
+     const ts = nowIso();
+-    const user: UserRecord = {
++    const user: UserRecord = existing
++      ? {
++          ...existing,
++          phone: input.phone,
++          full_name: input.fullName,
++          avatar_url: input.documents?.fotoDiri?.url ?? existing.avatar_url,
++          password_hash: input.passwordHash,
++          role: 'driver',
++          is_active: true,
++          updated_at: ts,
++        }
++      : {
+       id: crypto.randomUUID(),
+       email: input.email.toLowerCase(),
+       phone: input.phone,
+diff --git a/server/repositories/postgresRepository.ts b/server/repositories/postgresRepository.ts
+index 66cae78..c3c6e2c 100644
+--- a/server/repositories/postgresRepository.ts
++++ b/server/repositories/postgresRepository.ts
+@@ -609,19 +609,45 @@ export class PostgresRepository implements DataRepository {
+     try {
+       await client.query('BEGIN');
+ 
+-      const userRes = await client.query(
+-        `INSERT INTO users (email, phone, full_name, avatar_url, password_hash, role)
+-         VALUES (LOWER($1), $2, $3, $4, $5, 'driver')
+-         RETURNING *`,
+-        [
+-          input.email,
+-          input.phone,
+-          input.fullName,
+-          input.documents?.fotoDiri?.url ?? null,
+-          input.passwordHash,
+-        ]
+-      );
+-      const user = userRes.rows[0] as UserRecord;
++      // Pelanggan yang sedang login dan daftar mitra dengan email yang sama
++      // memakai ulang akunnya (dulu INSERT kedua -> tabrakan UNIQUE email).
++      const userRes = input.userId
++        ? await client.query(
++            `UPDATE users
++             SET phone = $2, full_name = $3,
++                 avatar_url = COALESCE($4, avatar_url),
++                 password_hash = $5, role = 'driver', is_active = TRUE
++             WHERE id = $1 AND LOWER(email) = LOWER($6)
++             RETURNING *`,
++            [
++              input.userId,
++              input.phone,
++              input.fullName,
++              input.documents?.fotoDiri?.url ?? null,
++              input.passwordHash,
++              input.email,
++            ]
++          )
++        : { rows: [] as UserRecord[] };
++      const inserted =
++        userRes.rows.length > 0
++          ? userRes
++          : await client.query(
++              `INSERT INTO users (email, phone, full_name, avatar_url, password_hash, role)
++               VALUES (LOWER($1), $2, $3, $4, $5, 'driver')
++               RETURNING *`,
++              [
++                input.email,
++                input.phone,
++                input.fullName,
++                input.documents?.fotoDiri?.url ?? null,
++                input.passwordHash,
++              ]
++            );
++      const user = inserted.rows[0] as UserRecord;
++      // Daftar ulang sesudah ditolak: profil lama diganti data terbaru,
++      // bukan INSERT kedua yang tabrakan primary key driver_profiles.
++      await client.query(`DELETE FROM driver_profiles WHERE user_id = $1`, [user.id]);
+ 
+       const dpRes = await client.query(
+         `INSERT INTO driver_profiles (user_id, vehicle_type, vehicle_model, plate_number, city, status, verified_by_admin)
+diff --git a/server/tests/backend.test.ts b/server/tests/backend.test.ts
+index 3e97b84..1d8e736 100644
+--- a/server/tests/backend.test.ts
++++ b/server/tests/backend.test.ts
+@@ -75,7 +75,20 @@ async function startTestServer(overrides: Partial<ServerConfig> = {}) {
+   const dirs = makeTestDirs();
+   const repo = new MemoryRepository();
+   const config = makeTestConfig(dirs, overrides);
+-  const app = createApp({ config, repo, storageMode: 'memory' });
++  const app = createApp({
++    config,
++    repo,
++    storageMode: 'memory',
++    // Dokumen tes berupa PNG 1x1: OCR asli menolaknya (422, benar di
++    // produksi). Tes alur pendaftaran memakai verifier lolos; penolakan
++    // OCR diuji terpisah lewat bahan dokumen nyata.
++    verifyDocuments: async () => ({
++      ok: true,
++      reasons: [],
++      engineError: false,
++      details: {},
++    }),
++  });
+   const server = http.createServer(app);
+ 
+   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+@@ -1465,7 +1478,20 @@ test('Wallet deposit webhook enforces secret header and credits balance only onc
+       await close();
+     }
+   });
+-  const app = createApp({ config, repo, storageMode: 'memory' });
++  const app = createApp({
++    config,
++    repo,
++    storageMode: 'memory',
++    // Dokumen tes berupa PNG 1x1: OCR asli menolaknya (422, benar di
++    // produksi). Tes alur pendaftaran memakai verifier lolos; penolakan
++    // OCR diuji terpisah lewat bahan dokumen nyata.
++    verifyDocuments: async () => ({
++      ok: true,
++      reasons: [],
++      engineError: false,
++      details: {},
++    }),
++  });
+   const server = http.createServer(app);
+   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+   const address = server.address();
+diff --git a/server/verifyDocuments.ts b/server/verifyDocuments.ts
+index a5bfd7d..85da197 100644
+--- a/server/verifyDocuments.ts
++++ b/server/verifyDocuments.ts
+@@ -1,11 +1,207 @@
+-import Tesseract from 'tesseract.js'; import fs from 'fs'; import path from 'path';
+-const norm=(s:any)=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+-const buf=async(v:any)=>{const s=typeof v==='string'?v:(v?.dataUrl||v?.url||v?.remoteUrl||'');const m=String(s).match(/^data:[^;]+;base64,(.+)$/);if(m)return Buffer.from(m[1],'base64');if(String(s).startsWith('http')){try{const r=await fetch(s);return Buffer.from(await r.arrayBuffer());}catch{return null;}}const name=path.basename(String(s));for(const dir of [process.env.UPLOAD_DIR||'','uploads','public/uploads','/app/uploads']){if(dir){const f=path.join(dir,name);if(fs.existsSync(f))return fs.readFileSync(f);}}return null;};
+-async function ocr(v:any){const b=await buf(v);if(b===null||b.length<3000)return '';try{const r=await Tesseract.recognize(b,'ind+eng');return r.data.text||'';}catch{return '';}}
+-export async function verifyDriverDocuments(input:any){
+-  const d=input.documents||{};const name=norm(input.fullName);const nik=norm(input.nik);const plate=norm(input.plateNumber);const reasons:string[]=[];const details:any={};
+-  const checks:[string,any,string[]][]=[['ktp',d.ktp,['KTP','NIK','PROVINSI','KARTU']],['sim',d.sim,['SIM','SURATIZIN','MENGEMUDI']],['stnk',d.stnk,['STNK','TANDANOMOR','KENDARAAN']],['skck',d.skck,['SKCK','KEPOLISIAN','CATATAN']]];
+-  for(const [key,doc,words] of checks){const text=norm(await ocr(doc));details[key]={ocrChars:text.length};if(text.length<20){reasons.push(key.toUpperCase()+' tidak terbaca sebagai dokumen');continue;}if(words.some(w=>text.includes(w))===false)reasons.push(key.toUpperCase()+' tidak sesuai jenis dokumen');if(key==='ktp'&&nik&&text.includes(nik)===false)reasons.push('NIK pada KTP tidak sesuai data');if((key==='ktp'||key==='sim'||key==='skck')&&name&&text.includes(name)===false)reasons.push('Nama pada '+key.toUpperCase()+' tidak sesuai data');if(key==='stnk'&&plate&&text.includes(plate)===false)reasons.push('Plat pada STNK tidak sesuai data');}
+-  const foto=await buf(d.fotoDiri);details.fotoDiri={bytes:foto?foto.length:0};if(foto===null||foto.length<5000)reasons.push('Foto profil tidak valid/terlalu kecil');
+-  return {ok:reasons.length===0,reasons,details};
++import fs from 'fs';
++import path from 'path';
++import Tesseract from 'tesseract.js';
++
++/**
++ * Verifikasi dokumen mitra (KTP/SIM/STNK/SKCK/foto profil) dengan OCR.
++ *
++ * Aturan bos: dokumen asli dicek sistem terhadap data isian; tidak sesuai
++ * ditolak otomatis (422) sebelum aplikasi tersimpan, login hanya sesudah
++ * admin menyetujui. Kegagalan MESIN OCR (worker/timeout/unduh bahasa) bukan
++ * kesalahan pendaftar: hasil ditandai `engineError` supaya pemanggil tetap
++ * menyimpan aplikasi berstatus "menunggu" untuk diperiksa admin, bukan
++ * menolak/mengembalikan 500 ke pendaftar yang dokumennya mungkin benar.
++ */
++
++export interface DriverDocumentVerification {
++  ok: boolean;
++  reasons: string[];
++  engineError: boolean;
++  details: Record<string, { ocrChars?: number; bytes?: number }>;
++}
++
++const OCR_TIMEOUT_MS = 60_000;
++
++function norm(value: unknown): string {
++  return String(value || '')
++    .toUpperCase()
++    .replace(/[^A-Z0-9]/g, '');
++}
++
++function nameMatches(ocrTextNorm: string, fullName: string): boolean {
++  const full = norm(fullName);
++  if (!full) return true;
++  if (ocrTextNorm.includes(full)) return true;
++  // OCR sering menghilangkan spasi / salah baca satu huruf: terima bila
++  // semua kata nama (>=3 huruf) terbaca di dokumen.
++  const tokens = String(fullName || '')
++    .toUpperCase()
++    .split(/[^A-Z]+/)
++    .filter((t) => t.length >= 3);
++  return tokens.length > 0 && tokens.every((t) => ocrTextNorm.includes(t));
++}
++
++async function loadDocumentBuffer(
++  doc: unknown,
++  uploadDir?: string
++): Promise<Buffer | null> {
++  const value =
++    typeof doc === 'string'
++      ? doc
++      : (doc as { dataUrl?: string; url?: string; remoteUrl?: string } | null)
++          ?.dataUrl ||
++        (doc as { url?: string } | null)?.url ||
++        (doc as { remoteUrl?: string } | null)?.remoteUrl ||
++        '';
++  const dataUrl = String(value).match(/^data:[^;]+;base64,(.+)$/);
++  if (dataUrl) return Buffer.from(dataUrl[1], 'base64');
++  if (String(value).startsWith('http')) {
++    try {
++      const res = await fetch(String(value));
++      if (!res.ok) return null;
++      return Buffer.from(await res.arrayBuffer());
++    } catch {
++      return null;
++    }
++  }
++  const fileName = path.basename(String(value));
++  if (!fileName) return null;
++  // File unggahan lokal disimpan storage.ts di uploadDir (default
++  // .kamojek-uploads). Folder lama tetap dicek sebagai cadangan.
++  const dirs = [
++    uploadDir || '',
++    process.env.UPLOAD_DIR || '',
++    path.resolve(process.cwd(), '.kamojek-uploads'),
++    'uploads',
++    'public/uploads',
++    '/app/uploads',
++  ];
++  for (const dir of dirs) {
++    if (!dir) continue;
++    const resolvedDir = path.resolve(dir);
++    const file = path.resolve(resolvedDir, fileName);
++    if (file.startsWith(resolvedDir + path.sep) && fs.existsSync(file)) {
++      return fs.readFileSync(file);
++    }
++  }
++  return null;
++}
++
++/**
++ * OCR semua dokumen dengan 2 worker bersama. Tesseract.recognize() per
++ * dokumen membuat worker + unduh bahasa berulang (terukur >25 dtk/dokumen
++ * dan menabrak timeout klien); worker bersama terukur ~4-6 dtk/dokumen.
++ */
++async function ocrAll(
++  buffers: Array<Buffer | null>
++): Promise<Array<string | null>> {
++  const work = (async () => {
++    const workers = await Promise.all([
++      Tesseract.createWorker('ind+eng'),
++      Tesseract.createWorker('ind+eng'),
++    ]);
++    try {
++      const results: Array<string | null> = buffers.map(() => null);
++      let next = 0;
++      await Promise.all(
++        workers.map(async (worker) => {
++          while (next < buffers.length) {
++            const index = next++;
++            const buffer = buffers[index];
++            if (!buffer) continue;
++            const r = await worker.recognize(buffer);
++            results[index] = r.data.text || '';
++          }
++        })
++      );
++      return results;
++    } finally {
++      await Promise.all(workers.map((w) => w.terminate().catch(() => undefined)));
++    }
++  })();
++  const timeout = new Promise<never>((_resolve, reject) => {
++    setTimeout(() => reject(new Error('OCR timeout')), OCR_TIMEOUT_MS).unref?.();
++  });
++  return Promise.race([work, timeout]);
++}
++
++export async function verifyDriverDocuments(
++  input: {
++    fullName?: string;
++    nik?: string;
++    plateNumber?: string;
++    documents?: Record<string, unknown>;
++  },
++  uploadDir?: string
++): Promise<DriverDocumentVerification> {
++  const docs = input.documents || {};
++  const nik = norm(input.nik);
++  const plate = norm(input.plateNumber);
++  const reasons: string[] = [];
++  const details: DriverDocumentVerification['details'] = {};
++  let engineError = false;
++
++  const checks: Array<[string, unknown, string[]]> = [
++    ['ktp', docs.ktp, ['KTP', 'NIK', 'PROVINSI', 'KARTU']],
++    ['sim', docs.sim, ['SIM', 'SURATIZIN', 'MENGEMUDI']],
++    ['stnk', docs.stnk, ['STNK', 'TANDANOMOR', 'KENDARAAN']],
++    ['skck', docs.skck, ['SKCK', 'KEPOLISIAN', 'CATATAN']],
++  ];
++
++  const buffers = await Promise.all(
++    checks.map(([, doc]) => loadDocumentBuffer(doc, uploadDir))
++  );
++  let ocrResults: Array<string | null> = buffers.map(() => null);
++  try {
++    ocrResults = await ocrAll(
++      buffers.map((b) => (b && b.length >= 3000 ? b : null))
++    );
++  } catch {
++    engineError = true;
++  }
++  checks.forEach(([key, , keywords], index) => {
++      const label = key.toUpperCase();
++      const buffer = buffers[index];
++      if (!buffer || buffer.length < 3000) {
++        details[key] = { ocrChars: 0 };
++        reasons.push(
++          `${label} belum terunggah ke server atau file terlalu kecil, unggah ulang foto asli`
++        );
++        return;
++      }
++      if (engineError) {
++        details[key] = { ocrChars: 0 };
++        return;
++      }
++      const text = norm(ocrResults[index] || '');
++      details[key] = { ocrChars: text.length };
++      if (text.length < 20) {
++        reasons.push(`${label} tidak terbaca sebagai dokumen, foto harus terang dan utuh`);
++        return;
++      }
++      if (!keywords.some((w) => text.includes(w))) {
++        reasons.push(`${label} tidak sesuai jenis dokumen`);
++      }
++      if (key === 'ktp' && nik && !text.includes(nik)) {
++        reasons.push('NIK pada KTP tidak sesuai data isian');
++      }
++      if (
++        (key === 'ktp' || key === 'sim' || key === 'skck') &&
++        input.fullName &&
++        !nameMatches(text, input.fullName)
++      ) {
++        reasons.push(`Nama pada ${label} tidak sesuai data isian`);
++      }
++      if (key === 'stnk' && plate && !text.includes(plate)) {
++        reasons.push('Plat pada STNK tidak sesuai data isian');
++      }
++  });
++
++  const foto = await loadDocumentBuffer(docs.fotoDiri, uploadDir);
++  details.fotoDiri = { bytes: foto ? foto.length : 0 };
++  if (!foto || foto.length < 5000) {
++    reasons.push('Foto profil tidak valid/terlalu kecil, unggah ulang foto wajah asli');
++  }
++
++  return { ok: reasons.length === 0 && !engineError, reasons, engineError, details };
+ }
+diff --git a/src/App.tsx b/src/App.tsx
+index eebf09f..cf88ac9 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1155,6 +1155,36 @@ export default function App() {
+     }
+   };
+ 
++  // Escape di web = tombol Back: tutup menu/modal teratas.
++  useEffect(() => {
++    const onKeyDown = (e: KeyboardEvent) => {
++      if (e.key !== 'Escape') return;
++      if (
++        sidebarOpen ||
++        secondaryPage ||
++        paymentModalOpen ||
++        cityPickerOpen ||
++        ratingTargetOrder ||
++        pendingRideQris ||
++        filterModalOpen ||
++        driverRegModalOpen
++      ) {
++        backActionRef.current();
++      }
++    };
++    window.addEventListener('keydown', onKeyDown);
++    return () => window.removeEventListener('keydown', onKeyDown);
++  }, [
++    sidebarOpen,
++    secondaryPage,
++    paymentModalOpen,
++    cityPickerOpen,
++    ratingTargetOrder,
++    pendingRideQris,
++    filterModalOpen,
++    driverRegModalOpen,
++  ]);
++
+   useEffect(() => {
+     let mounted = true;
+     let cleanup: () => void = () => {};
+@@ -2242,7 +2272,8 @@ export default function App() {
+ 
+   const handleCreateOrder = (
+     overrideCourier?: CourierDetails,
+-    paymentOverride?: { method: PaymentMethod; status: PaymentStatus }
++    paymentOverride?: { method: PaymentMethod; status: PaymentStatus },
++    fixedOrderId?: string
+   ) => {
+     if (!destination) return;
+     const fare =
+@@ -2259,7 +2290,7 @@ export default function App() {
+       return;
+     }
+ 
+-    const orderId = `KMO-${Date.now().toString().slice(-6)}`;
++    const orderId = fixedOrderId || `KMO-${Date.now().toString().slice(-6)}`;
+     const newOrder: RideOrder = {
+       id: orderId,
+       createdAt: new Date().toISOString(),
+@@ -3627,11 +3658,29 @@ export default function App() {
+             </button>
+           </div>
+ 
+-          <CourierPromoBanner onClick={() => setStage('courier_details')} />
++          <CourierPromoBanner
++            onClick={() => {
++              if (!destination) {
++                pushToast('Pilih tujuan dulu', 'Tujuan pengiriman wajib dipilih sebelum isi detail.');
++                setRouteFocusField('destination');
++                setStage('route_search');
++                return;
++              }
++              setStage('courier_details');
++            }}
++          />
+ 
+           <button
+             type="button"
+-            onClick={() => setStage('courier_details')}
++            onClick={() => {
++              if (!destination) {
++                pushToast('Pilih tujuan dulu', 'Tujuan pengiriman wajib dipilih sebelum isi detail.');
++                setRouteFocusField('destination');
++                setStage('route_search');
++                return;
++              }
++              setStage('courier_details');
++            }}
+             className="w-full min-h-[54px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-[16px] shadow-[0_8px_24px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
+           >
+             Masukkan detail
+@@ -4846,7 +4895,7 @@ export default function App() {
+           const pending = pendingRideQris;
+           setPendingRideQris(null);
+           if (pending) {
+-            handleCreateOrder(pending.courier, { method: 'qris', status: 'paid_simulasi' });
++            handleCreateOrder(pending.courier, { method: 'qris', status: 'paid_simulasi' }, pending.refCode);
+           }
+         }}
+         onSwitchToCash={() => {
+@@ -4854,7 +4903,7 @@ export default function App() {
+           setPendingRideQris(null);
+           setPaymentMethod('tunai');
+           if (pending) {
+-            handleCreateOrder(pending.courier, { method: 'tunai', status: 'unpaid' });
++            handleCreateOrder(pending.courier, { method: 'tunai', status: 'unpaid' }, pending.refCode);
+           }
+         }}
+         onCancel={() => setPendingRideQris(null)}
+diff --git a/src/components/AdminDashboard.tsx b/src/components/AdminDashboard.tsx
+index 4c14f1d..f474133 100644
+--- a/src/components/AdminDashboard.tsx
++++ b/src/components/AdminDashboard.tsx
+@@ -518,7 +518,7 @@ export function AdminDashboard({
+     if (!adminLoggedIn || !getAuthToken()) return;
+     setApiBusy(true);
+     try {
+-      const [ov, us, team, dr, ap, or, tr, pr, pm, py, al] = await Promise.all([
++      const [ov, us, team, dr, ap, or, tr, pr, pm, py, al, rv, ar, sm] = await Promise.all([
+         kamojekApi.adminOverview(),
+         kamojekApi.adminUsers(),
+         kamojekApi.adminTeam(),
+@@ -530,6 +530,9 @@ export function AdminDashboard({
+         kamojekApi.adminPromos(),
+         kamojekApi.adminPayments(),
+         kamojekApi.adminAuditLogs(undefined, 120),
++        kamojekApi.adminReviews().catch(() => ({ reviews: [] })),
++        kamojekApi.adminArchived().catch(() => ({ archived: [] })),
++        kamojekApi.adminSimulation().catch(() => ({ items: [] })),
+       ]);
+       setApiOverview(ov.overview);
+       setApiUsers(us.users);
+@@ -542,6 +545,13 @@ export function AdminDashboard({
+       setApiPromos(pm.promos.filter((promo) => isAdminService(promo.service_scope)));
+       setApiPayments(py.payments);
+       setApiAuditLogs(al.logs);
++      setBackendReviews(rv.reviews || []);
++      setArchivedKeys(
++        (ar.archived || []).map(
++          (x: any) => `${x.entity_type || x.entityType}:${x.entity_id || x.entityId || x.id}`
++        )
++      );
++      setSimItems(sm.items || []);
+     } catch (err) {
+       flashNotice(err instanceof Error ? err.message : 'Gagal memuat data admin dari backend.');
+     } finally {
+diff --git a/src/components/AdminManagePanel.tsx b/src/components/AdminManagePanel.tsx
+index b2be032..f27f94d 100644
+--- a/src/components/AdminManagePanel.tsx
++++ b/src/components/AdminManagePanel.tsx
+@@ -16,7 +16,7 @@ const regionCode = (value:string) => ADMIN_REGION_OPTIONS.find(r=>r.label.toLowe
+ const clone=(x:any)=>JSON.parse(JSON.stringify(x));
+ const isBackendId=(id:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+ export default function AdminManagePanel({tab,theme='dark'}:{tab:string;onBack?:()=>void;theme?:AppTheme}){
+- const showTariff=tab==='tarif'; const showSim=tab==='simulasi'; const showCustomer=['pelanggan','penumpang'].includes(tab); const showOrder=tab==='order'; const showSummary=tab==='ringkasan'; const showRating=['rating','driver'].includes(tab);
++ const showTariff=tab==='tarif'; const showSim=tab==='simulasi'; const showCustomer=['pelanggan','penumpang'].includes(tab); const showOrder=tab==='order'; const showSummary=tab==='ringkasan'; const showRating=tab==='rating';
+  const [data,setData]=useState<Data>(DEF); const [msg,setMsg]=useState(''); const hist=useRef<Data[]>([]);
+  const [gr,setGr]=useState({driver:DEF.reviews[0].driver,stars:5,comment:''}); const [drivers,setDrivers]=useState<string[]>([]); const [tf,setTf]=useState({region:'jakarta',service:'Motor',base:6000,perKm:2800,min:10000});
+  const [nf,setNf]=useState({region:'jakarta',service:'Motor',minPct:80,maxPct:130,step:1000,active:true});
+diff --git a/src/components/CityPickerModal.tsx b/src/components/CityPickerModal.tsx
+index c0b9f49..a3dd486 100644
+--- a/src/components/CityPickerModal.tsx
++++ b/src/components/CityPickerModal.tsx
+@@ -76,6 +76,14 @@ export function CityPickerModal({
+     return () => window.clearTimeout(timer);
+   }, [query]);
+ 
++  // Jangan tampilkan kota yang sama dua kali (preset + hasil pencarian).
++  const presetNames = new Set(INDONESIA_REGIONS.map((r) => r.name.toLowerCase()));
++  const uniqueRemoteCities = remoteCities.filter(
++    (c, i, arr) =>
++      !presetNames.has(c.name.toLowerCase()) &&
++      arr.findIndex((x) => x.name.toLowerCase() === c.name.toLowerCase()) === i
++  );
++
+   const qLower = query.trim().toLowerCase();
+   const filteredPresets = qLower
+     ? INDONESIA_REGIONS.filter(
+@@ -184,13 +192,13 @@ export function CityPickerModal({
+           )}
+ 
+           {/* Remote Nominatim city matches */}
+-          {remoteCities.length > 0 && (
++          {uniqueRemoteCities.length > 0 && (
+             <div>
+               <div className="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-white/45">
+                 Hasil pencarian Indonesia
+               </div>
+               <div className="space-y-1">
+-                {remoteCities.map((c) => (
++                {uniqueRemoteCities.map((c) => (
+                   <button
+                     key={c.id}
+                     type="button"
+diff --git a/src/components/DriverModeHubModal.tsx b/src/components/DriverModeHubModal.tsx
+index 56fb8a1..6a33e65 100644
+--- a/src/components/DriverModeHubModal.tsx
++++ b/src/components/DriverModeHubModal.tsx
+@@ -107,7 +107,7 @@ export function DriverModeHubModal({
+   onOpenLogin,
+   onExitToCustomer,
+   activeCityLabel,
+-  userDefaults,
++  userDefaults: _userDefaults,
+   onSubmitApplication,
+ }: DriverModeHubModalProps) {
+   const [flowState, setFlowState] = useState<'hub' | 'vehicle_select' | 'pengemudi_wizard' | 'kurir_wizard' | 'success'>('hub');
+@@ -117,25 +117,38 @@ export function DriverModeHubModal({
+   const [helpOpen, setHelpOpen] = useState<boolean>(false);
+ 
+   // Form Data States for Pengemudi (6 steps) & Kurir (3 steps)
+-  const [formData, setFormData] = useState({
+-    firstName: userDefaults.name.split(' ')[0] || '',
+-    fullName: userDefaults.name || '',
+-    birthDate: '1995-05-12',
+-    phone: userDefaults.phone || '',
+-    email: userDefaults.email || '',
++  // Semua kolom kosong sebelum diisi pengguna: tidak ada data login,
++  // contoh, atau dummy yang terisi otomatis, pernyataan tidak tercentang.
++  const emptyForm = () => ({
++    firstName: '',
++    fullName: '',
++    birthDate: '',
++    phone: '',
++    email: '',
+     nik: '',
+     address: '',
+     simNumber: '',
+-    simExpiry: '2028-12-31',
+-    skckExpiry: '2028-06-30',
+-    vehicleBrand: 'Honda Vario / Toyota Calya',
+-    vehiclePlate: 'B 1234 KMO',
+-    vehicleYear: '2023',
+-    vehicleColor: 'Hitam',
+-    bankName: 'BCA / QRIS',
+-    bankAccount: '1234567890',
+-    agreed: true,
++    simExpiry: '',
++    skckExpiry: '',
++    vehicleBrand: '',
++    vehiclePlate: '',
++    vehicleYear: '',
++    vehicleColor: '',
++    bankName: '',
++    bankAccount: '',
++    agreed: false,
+   });
++  const [formData, setFormData] = useState(emptyForm);
++  const resetForm = () => {
++    setFormData(emptyForm());
++    setPassword('');
++    setConfirmPassword('');
++    setDocuments(emptyDocuments());
++    rawFilesRef.current = {};
++    setDocErrors({});
++    setStepError(null);
++    setCurrentStep(1);
++  };
+ 
+   // Credential states kept strictly in component memory (never stored in localStorage)
+   const [password, setPassword] = useState('');
+@@ -354,6 +367,41 @@ export function DriverModeHubModal({
+     if (password !== confirmPassword) {
+       return 'Konfirmasi kata sandi tidak cocok.';
+     }
++    if (formData.address.trim().length < 8) {
++      return 'Alamat domisili lengkap wajib diisi.';
++    }
++    return null;
++  };
++
++  const validateVehicle = (): string | null => {
++    if (!formData.vehiclePlate.trim() || !formData.vehicleBrand.trim()) {
++      return 'Plat nomor dan merek/model kendaraan wajib diisi.';
++    }
++    if (!/^(199\d|20[0-2]\d)$/.test(formData.vehicleYear.trim())) {
++      return 'Tahun kendaraan wajib 4 digit yang valid.';
++    }
++    if (!formData.vehicleColor.trim()) {
++      return 'Warna kendaraan wajib diisi.';
++    }
++    if (!documents.stnk || !documents.skck) {
++      return 'Foto STNK dan foto SKCK asli wajib diunggah.';
++    }
++    if (!formData.skckExpiry || new Date(formData.skckExpiry) < new Date()) {
++      return 'Masa berlaku SKCK wajib diisi dan belum kedaluwarsa.';
++    }
++    return null;
++  };
++
++  const validateBank = (): string | null => {
++    if (!formData.bankName.trim()) {
++      return 'Nama bank / e-wallet wajib diisi.';
++    }
++    if (formData.bankAccount.replace(/\D/g, '').length < 8) {
++      return 'Nomor rekening/QRIS wajib diisi dengan benar.';
++    }
++    if (!formData.agreed) {
++      return 'Pernyataan kebenaran data wajib disetujui.';
++    }
+     return null;
+   };
+ 
+@@ -376,18 +424,14 @@ export function DriverModeHubModal({
+           return;
+         }
+       } else if (currentStep === 3) {
+-        if (!formData.simNumber.trim() || !formData.simExpiry || !documents.sim) {
+-          setStepError('Nomor SIM, masa berlaku, dan foto SIM asli wajib diisi/diunggah.');
++        if (!formData.simNumber.trim() || !formData.simExpiry || new Date(formData.simExpiry) < new Date() || !documents.sim) {
++          setStepError('Nomor SIM, masa berlaku yang belum kedaluwarsa, dan foto SIM asli wajib diisi/diunggah.');
+           return;
+         }
+       } else if (currentStep === 4) {
+-        if (
+-          !formData.vehiclePlate.trim() ||
+-          !formData.vehicleBrand.trim() ||
+-          !documents.stnk ||
+-          !documents.skck
+-        ) {
+-          setStepError('Plat nomor, merek kendaraan, foto STNK, dan foto SKCK wajib diisi/diunggah.');
++        const vehicleErr = validateVehicle();
++        if (vehicleErr) {
++          setStepError(vehicleErr);
+           return;
+         }
+       } else if (currentStep === 5) {
+@@ -396,8 +440,9 @@ export function DriverModeHubModal({
+           return;
+         }
+       } else if (currentStep === 6) {
+-        if (!formData.bankAccount.trim() || !formData.agreed) {
+-          setStepError('Nomor rekening/QRIS wajib diisi dan pernyataan harus disetujui.');
++        const bankErr = validateBank();
++        if (bankErr) {
++          setStepError(bankErr);
+           return;
+         }
+       }
+@@ -424,8 +469,9 @@ export function DriverModeHubModal({
+           return;
+         }
+       } else if (currentStep === 3) {
+-        if (!formData.vehiclePlate.trim() || !documents.stnk || !documents.skck) {
+-          setStepError('Plat kendaraan, foto STNK, dan foto SKCK kurir wajib diisi/diunggah.');
++        const vehicleErr = validateVehicle() || validateBank();
++        if (vehicleErr) {
++          setStepError(vehicleErr);
+           return;
+         }
+       }
+@@ -453,7 +499,7 @@ export function DriverModeHubModal({
+       const cleanNik = formData.nik.replace(/\D/g, '');
+       const cleanEmail = formData.email.trim().toLowerCase();
+       const serviceType = type === 'kurir' ? 'kurir' : selectedVehicleType;
+-      const resolvedAddress = formData.address.trim() || `Domisili ${activeCityLabel}`;
++      const resolvedAddress = formData.address.trim();
+ 
+       const hasBackend = await detectBackendAvailable({ force: true });
+       if (!hasBackend) {
+@@ -655,8 +701,7 @@ export function DriverModeHubModal({
+                   type="button"
+                   onClick={() => {
+                     setSelectedVehicleType('motor');
+-                    setCurrentStep(1);
+-                    setStepError(null);
++                    resetForm();
+                     setFlowState('kurir_wizard');
+                   }}
+                   className="w-full text-left rounded-3xl bg-white hover:bg-slate-50 border border-slate-200/80 p-4.5 flex items-center justify-between gap-4 transition-all shadow-xs group"
+@@ -782,8 +827,7 @@ export function DriverModeHubModal({
+               <button
+                 type="button"
+                 onClick={() => {
+-                  setCurrentStep(1);
+-                  setStepError(null);
++                  resetForm();
+                   setFlowState('pengemudi_wizard');
+                 }}
+                 className="w-full min-h-[50px] rounded-2xl bg-[#16A34A] hover:bg-[#15803D] text-white font-extrabold text-sm shadow-[0_4px_14px_rgba(22,163,74,0.3)] transition-colors kamoj-keep-white mt-4"
+@@ -1018,7 +1062,7 @@ export function DriverModeHubModal({
+ 
+                   {currentStep === 4 && (
+                     <div className="space-y-3.5">
+-                      <h3 className="text-base font-extrabold text-slate-900">4. Dokumen Kendaraan</h3>
++                      <h3 className="text-base font-extrabold text-slate-900">4. Kendaraan, STNK &amp; SKCK</h3>
+                       <label className="block space-y-1">
+                         <span className="text-xs font-semibold text-slate-700">Plat Nomor Kendaraan *</span>
+                         <input
+@@ -1039,18 +1083,32 @@ export function DriverModeHubModal({
+                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]"
+                         />
+                       </label>
++                      <div className="grid grid-cols-2 gap-3">
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Tahun Kendaraan *</span>
++                        <input type="text" value={formData.vehicleYear} onChange={(e) => setFormData({ ...formData, vehicleYear: e.target.value })} placeholder="mis. 2023" inputMode="numeric" maxLength={4} className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Warna Kendaraan *</span>
++                        <input type="text" value={formData.vehicleColor} onChange={(e) => setFormData({ ...formData, vehicleColor: e.target.value })} placeholder="mis. Hitam"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      </div>
+                       {renderDocUploadBox('stnk', {
+                         title: 'Foto STNK Aktif *',
+                       })}
+                       {renderDocUploadBox('skck', {
+-                        title: 'Foto Kendaraan Tampak Depan *',
++                        title: 'Foto SKCK Aktif *',
+                       })}
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Masa Berlaku SKCK *</span>
++                        <input type="date" value={formData.skckExpiry} onChange={(e) => setFormData({ ...formData, skckExpiry: e.target.value })} placeholder=""  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
+                     </div>
+                   )}
+ 
+                   {currentStep === 5 && (
+                     <div className="space-y-3.5">
+-                      <h3 className="text-base font-extrabold text-slate-900">5. Dokumen Pribadi (KTP)</h3>
++                      <h3 className="text-base font-extrabold text-slate-900">5. Dokumen Pribadi (KTP &amp; SKCK)</h3>
+                       {renderDocUploadBox('ktp', {
+                         title: 'Foto KTP / Identitas Resmi *',
+                       })}
+@@ -1060,13 +1118,17 @@ export function DriverModeHubModal({
+                   {currentStep === 6 && (
+                     <div className="space-y-3.5">
+                       <h3 className="text-base font-extrabold text-slate-900">6. Rekening &amp; Verifikasi Akhir</h3>
++<label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Nama Bank / E-Wallet *</span>
++                        <input type="text" value={formData.bankName} onChange={(e) => setFormData({ ...formData, bankName: e.target.value })} placeholder="mis. BCA / DANA"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
+                       <label className="block space-y-1">
+                         <span className="text-xs font-semibold text-slate-700">Nomor Rekening / QRIS *</span>
+                         <input
+                           type="text"
+                           value={formData.bankAccount}
+                           onChange={(e) => setFormData({ ...formData, bankAccount: e.target.value })}
+-                          placeholder="BCA 1234567890"
++                          placeholder="Nomor rekening / QRIS"
+                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]"
+                         />
+                       </label>
+@@ -1147,7 +1209,11 @@ export function DriverModeHubModal({
+                           className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900"
+                         />
+                       </label>
+-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
++<label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Alamat Domisili Lengkap *</span>
++                        <input type="text" value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} placeholder="Alamat lengkap sesuai domisili"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                         <div className="space-y-1">
+                           <span className="block text-xs font-semibold text-slate-700">Kata Sandi Akun *</span>
+                           <div className="flex items-center px-3 rounded-xl bg-slate-100 border border-slate-200">
+@@ -1220,7 +1286,7 @@ export function DriverModeHubModal({
+ 
+                   {currentStep === 3 && (
+                     <div className="space-y-3.5">
+-                      <h3 className="text-base font-extrabold text-slate-900">3. Kendaraan &amp; Dokumen Kurir</h3>
++                      <h3 className="text-base font-extrabold text-slate-900">3. Kendaraan, STNK, SKCK &amp; Rekening</h3>
+                       <label className="block space-y-1">
+                         <span className="text-xs font-semibold text-slate-700">Plat Kendaraan Kurir *</span>
+                         <input
+@@ -1231,12 +1297,42 @@ export function DriverModeHubModal({
+                           className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono font-bold uppercase text-slate-900"
+                         />
+                       </label>
++<label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Merek &amp; Model Kendaraan *</span>
++                        <input type="text" value={formData.vehicleBrand} onChange={(e) => setFormData({ ...formData, vehicleBrand: e.target.value })} placeholder="mis. Honda Vario"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <div className="grid grid-cols-2 gap-3">
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Tahun Kendaraan *</span>
++                        <input type="text" value={formData.vehicleYear} onChange={(e) => setFormData({ ...formData, vehicleYear: e.target.value })} placeholder="mis. 2023" inputMode="numeric" maxLength={4} className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Warna Kendaraan *</span>
++                        <input type="text" value={formData.vehicleColor} onChange={(e) => setFormData({ ...formData, vehicleColor: e.target.value })} placeholder="mis. Hitam"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      </div>
+                       {renderDocUploadBox('stnk', {
+                         title: 'Foto STNK *',
+                       })}
+                       {renderDocUploadBox('skck', {
+-                        title: 'Foto Kendaraan Kurir *',
++                        title: 'Foto SKCK Kurir Aktif *',
+                       })}
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Masa Berlaku SKCK *</span>
++                        <input type="date" value={formData.skckExpiry} onChange={(e) => setFormData({ ...formData, skckExpiry: e.target.value })} placeholder=""  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Nama Bank / E-Wallet *</span>
++                        <input type="text" value={formData.bankName} onChange={(e) => setFormData({ ...formData, bankName: e.target.value })} placeholder="mis. BCA / DANA"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <label className="block space-y-1">
++                        <span className="text-xs font-semibold text-slate-700">Nomor Rekening / QRIS *</span>
++                        <input type="text" value={formData.bankAccount} onChange={(e) => setFormData({ ...formData, bankAccount: e.target.value })} placeholder="Nomor rekening / QRIS"  className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#E51E2B]" />
++                      </label>
++                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-2.5">
++                        <input type="checkbox" checked={formData.agreed} onChange={(e) => setFormData({ ...formData, agreed: e.target.checked })} className="mt-1" />
++                        <span className="text-xs text-slate-700 leading-relaxed">Saya menyatakan seluruh data dan dokumen yang diunggah adalah benar milik saya pribadi dan siap mematuhi syarat ketentuan Mitra KamOjek.</span>
++                      </div>
+                     </div>
+                   )}
+                 </>
+diff --git a/src/components/DriverRegistrationModal.tsx b/src/components/DriverRegistrationModal.tsx
+index 466c299..a0bf8f8 100644
+--- a/src/components/DriverRegistrationModal.tsx
++++ b/src/components/DriverRegistrationModal.tsx
+@@ -126,14 +126,14 @@ export function DriverRegistrationModal({
+   );
+ 
+   const [fullName, setFullName] = useState(
+-    existingApp?.fullName || userDefaults.name || ''
++    existingApp?.fullName || ''
+   );
+   const [nik, setNik] = useState(existingApp?.nik || '');
+   const [phone, setPhone] = useState(
+-    existingApp?.phone || userDefaults.phone || ''
++    existingApp?.phone || ''
+   );
+   const [email, setEmail] = useState(
+-    existingApp?.email || userDefaults.email || ''
++    existingApp?.email || ''
+   );
+   const [password, setPassword] = useState('');
+   const [confirmPassword, setConfirmPassword] = useState('');
+@@ -152,7 +152,7 @@ export function DriverRegistrationModal({
+     existingApp?.vehicleModel || ''
+   );
+   const [vehicleYear, setVehicleYear] = useState(
+-    existingApp?.vehicleYear || '2023'
++    existingApp?.vehicleYear || ''
+   );
+   const [vehicleColor, setVehicleColor] = useState(
+     existingApp?.vehicleColor || ''
+@@ -193,9 +193,16 @@ export function DriverRegistrationModal({
+       setPlateNumber(existingApp.plateNumber);
+       setDocuments(existingApp.documents);
+     } else {
+-      setFullName(userDefaults.name || '');
+-      setEmail(userDefaults.email || '');
+-      setPhone(userDefaults.phone || '');
++      setFullName('');
++      setNik('');
++      setEmail('');
++      setPhone('');
++      setAddress('');
++      setVehicleModel('');
++      setVehicleYear('');
++      setVehicleColor('');
++      setPlateNumber('');
++      setDocuments(emptyDocuments());
+       setCity(activeCityLabel || 'Jakarta');
+     }
+     setPassword('');
+diff --git a/src/components/RideRatingModal.tsx b/src/components/RideRatingModal.tsx
+index ee09196..9828eea 100644
+--- a/src/components/RideRatingModal.tsx
++++ b/src/components/RideRatingModal.tsx
+@@ -23,8 +23,8 @@ const RATING_LABELS: Record<number, string> = {
+ };
+ 
+ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalProps) {
+-  const [stars, setStars] = useState<1 | 2 | 3 | 4 | 5>(5);
+-  const [selectedTags, setSelectedTags] = useState<string[]>(['Ramah']);
++  const [stars, setStars] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
++  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+   const [comment, setComment] = useState('');
+   const [submitted, setSubmitted] = useState(false);
+ 
+@@ -38,6 +38,7 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
+ 
+   const handleSubmit = (e: React.FormEvent) => {
+     e.preventDefault();
++    if (stars === 0) return;
+     onSubmit({
+       orderId: order.id,
+       rating: stars,
+@@ -48,8 +49,8 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
+   };
+ 
+   const handleDone = () => {
+-    setStars(5);
+-    setSelectedTags(['Ramah']);
++    setStars(0);
++    setSelectedTags([]);
+     setComment('');
+     setSubmitted(false);
+     onClose();
+@@ -196,7 +197,7 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
+                   })}
+                 </div>
+                 <div className="text-xs font-extrabold text-[#F59E0B] tabular-nums">
+-                  {stars}/5 · {RATING_LABELS[stars]}
++                  {stars === 0 ? 'Pilih bintang dulu' : `${stars}/5 · ${RATING_LABELS[stars]}`}
+                 </div>
+               </div>
+ 
+@@ -260,7 +261,8 @@ export function RideRatingModal({ order, onSubmit, onClose }: RideRatingModalPro
+                 </button>
+                 <button
+                   type="submit"
+-                  className="flex-1 min-h-[50px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
++                  disabled={stars === 0}
++                  className="flex-1 min-h-[50px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] disabled:opacity-40 text-sm font-extrabold text-white shadow-[0_8px_22px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
+                 >
+                   Kirim Rating
+                 </button>
+diff --git a/src/components/RouteSearchModal.tsx b/src/components/RouteSearchModal.tsx
+index 35aebe1..825b2e0 100644
+--- a/src/components/RouteSearchModal.tsx
++++ b/src/components/RouteSearchModal.tsx
+@@ -59,7 +59,7 @@ export function RouteSearchModal({
+         try {
+           const params = new URLSearchParams({
+             format: 'jsonv2',
+-            limit: '8',
++            limit: '20',
+             countrycodes: 'id',
+             'accept-language': 'id',
+             q,
+@@ -98,7 +98,7 @@ export function RouteSearchModal({
+         }
+ 
+         if (mapped.length === 0) {
+-          const photonParams = new URLSearchParams({ q, limit: '8' });
++          const photonParams = new URLSearchParams({ q, limit: '20' });
+           if (hasCityCenter) {
+             photonParams.set('lat', String(pickup.lat));
+             photonParams.set('lon', String(pickup.lng));
+@@ -158,16 +158,22 @@ export function RouteSearchModal({
+   }, [activeQuery, activeField, pickup.name, suggestedPlaces, hasCityCenter]);
+ 
+   const displayList: Place[] = useMemo(() => {
+-    if (tab === 'disimpan') return savedPlaces;
++    // Semua daftar urut terdekat dulu dari titik jemput (aturan bos),
++    // jarak tampil di tiap baris.
++    const nearestFirst = (list: Place[]) =>
++      hasCityCenter
++        ? [...list].sort((a, b) => haversineKm(pickup, a) - haversineKm(pickup, b))
++        : list;
++    if (tab === 'disimpan') return nearestFirst(savedPlaces);
+     if (tab === 'hasil') {
+       const seen = new Set(filteredLocal.map((p) => p.name.toLowerCase()));
+-      return [
++      return nearestFirst([
+         ...filteredLocal,
+-        ...remoteResults.filter((r) => !seen.has(r.name.toLowerCase()))].sort((a, b) => haversineKm(pickup, a) - haversineKm(pickup, b)); const _rest = [
+-      ]
++        ...remoteResults.filter((r) => !seen.has(r.name.toLowerCase())),
++      ]);
+     }
+-    return suggestedPlaces;
+-  }, [tab, savedPlaces, filteredLocal, remoteResults, suggestedPlaces]);
++    return nearestFirst(suggestedPlaces);
++  }, [tab, savedPlaces, filteredLocal, remoteResults, suggestedPlaces, pickup, hasCityCenter]);
+ 
+   const isSaved = (place: Place) => savedPlaces.some((s) => s.id === place.id);
+ 
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index b20305c..0d3c6a2 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -705,10 +705,15 @@ export const kamojekApi = {
+       user: ApiUser;
+       driverProfile: ApiDriverProfile;
+       verificationStatus: 'menunggu' | 'disetujui' | 'ditolak';
+-    }>('/api/driver/applications', {
+-      method: 'POST',
+-      body: JSON.stringify(body),
+-    });
++    }>(
++      '/api/driver/applications',
++      {
++        method: 'POST',
++        body: JSON.stringify(body),
++      },
++      // OCR 4 dokumen di server: jangan putus di timeout bawaan 7 detik.
++      120_000
++    );
+   },
+ 
+   getTariffs(region?: string) {
+diff --git a/src/utils/format.ts b/src/utils/format.ts
+index 26a2cdc..03aaaf1 100644
+--- a/src/utils/format.ts
++++ b/src/utils/format.ts
+@@ -61,7 +61,13 @@ export function saveStorage<T>(key: string, value: T): void {
+ export function formatShortTime(iso: string): string {
+   try {
+     const d = new Date(iso);
+-    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
++    return (
++      d.toLocaleTimeString('id-ID', {
++        hour: '2-digit',
++        minute: '2-digit',
++        timeZone: 'Asia/Jakarta',
++      }) + ' WIB'
++    );
+   } catch {
+     return '--:--';
+   }
+@@ -70,12 +76,15 @@ export function formatShortTime(iso: string): string {
+ export function formatShortDate(iso: string): string {
+   try {
+     const d = new Date(iso);
+-    return d.toLocaleDateString('id-ID', {
+-      day: 'numeric',
+-      month: 'short',
+-      hour: '2-digit',
+-      minute: '2-digit',
+-    });
++    return (
++      d.toLocaleDateString('id-ID', {
++        day: 'numeric',
++        month: 'short',
++        hour: '2-digit',
++        minute: '2-digit',
++        timeZone: 'Asia/Jakarta',
++      }) + ' WIB'
++    );
+   } catch {
+     return iso;
+   }
+-- 
+2.43.0
+
+
+From 4a8f93ed53a9d77c021e4718f7fd516f6fe73e4e Mon Sep 17 00:00:00 2001
+From: Scout <alkencanistore@gmail.com>
+Date: Fri, 1 Jan 2027 12:23:14 +0000
+Subject: [PATCH 2/4] Order simulasi masuk database admin berlabel Simulasi
+
+Endpoint /api/simulation/records (whitelist + rate limit), order
+simulasi dari web resmi tercatat kode/rute/layanan/tarif/status di
+tab Simulasi, repo memory punya simulation/archived/reviews.
+---
+ server/app.ts                           | 30 ++++++++++++++
+ server/repositories/memoryRepository.ts | 52 +++++++++++++++++++++++++
+ src/App.tsx                             | 20 ++++++++++
+ src/components/AdminDashboard.tsx       | 19 ++++++++-
+ src/lib/api.ts                          |  7 ++++
+ 5 files changed, 127 insertions(+), 1 deletion(-)
+
+diff --git a/server/app.ts b/server/app.ts
+index bafc627..7cf6d05 100644
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -2356,6 +2356,36 @@ app.post('/api/admin/config', authMiddleware, requireRole('admin'), asyncHandler
+ app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const reviews = await (repo as any).listReviews ? await (repo as any).listReviews() : []; res.json({ reviews }); }));
+   app.get('/api/admin/archived', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const archived = await (repo as any).listArchived ? await (repo as any).listArchived() : []; res.json({ archived }); }));
+   app.post('/api/admin/archive', authMiddleware, requireRole('admin'), asyncHandler(async (req, res) => { const entityType = String(req.body?.entityType || ''); const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [String(req.body?.id || '')].filter(Boolean); if (entityType === '' || ids.length === 0) { res.status(400).json({ error: 'entityType dan id wajib diisi.' }); return; } const archived = await (repo as any).archiveEntities(entityType, ids); res.json({ ok: true, archived, softDelete: true }); }));
++  // Hasil simulasi dari web resmi masuk database berlabel Simulasi
++  // (tab Simulasi admin), terpisah dari data asli. Bukan order asli.
++  app.post(
++    '/api/simulation/records',
++    authRateLimit,
++    asyncHandler(async (req, res) => {
++      const feature = String(req.body?.feature || '');
++      const role = String(req.body?.role || 'penumpang');
++      const payload = req.body?.payload;
++      if (!['order', 'daftar', 'dukungan', 'rating'].includes(feature)) {
++        res.status(400).json({ error: 'Jenis simulasi tidak dikenal.' });
++        return;
++      }
++      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
++        res.status(400).json({ error: 'Data simulasi wajib berupa objek.' });
++        return;
++      }
++      if (JSON.stringify(payload).length > 4000) {
++        res.status(400).json({ error: 'Data simulasi terlalu besar.' });
++        return;
++      }
++      const item = await (repo as any).runSimulation(
++        feature,
++        ['penumpang', 'driver', 'kurir', 'admin'].includes(role) ? role : 'penumpang',
++        payload
++      );
++      res.status(201).json({ item });
++    })
++  );
++
+   app.get('/api/admin/simulation', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const items=await (repo as any).listSimulation(); res.json({items}); }));  app.post('/api/admin/simulation/run', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const item=await (repo as any).runSimulation(String(req.body?.feature||'simulasi'),String(req.body?.role||'admin'),req.body?.payload||{}); res.json({item}); }));  app.post('/api/admin/simulation/reset', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const archived=await (repo as any).resetSimulation(); res.json({ok:true,archived,softDelete:true}); }));  app.patch('/api/admin/reviews/:id', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const rating=Math.min(5,Math.max(1,Number(req.body?.rating)||5)); const review=await (repo as any).updateReview(String(req.params.id),rating,String(req.body?.comment||''),String((req as any).user?.id||'admin')); if(review===null){res.status(404).json({error:'Ulasan tidak ditemukan.'});return;} res.json({review}); }));  app.patch(
+     '/api/admin/users/:userId',
+     authMiddleware,
+diff --git a/server/repositories/memoryRepository.ts b/server/repositories/memoryRepository.ts
+index 9449703..203c4eb 100644
+--- a/server/repositories/memoryRepository.ts
++++ b/server/repositories/memoryRepository.ts
+@@ -109,6 +109,8 @@ export class MemoryRepository implements DataRepository {
+   private walletWithdrawals = new Map<string, WalletWithdrawalRecord>();
+   private walletLedger: WalletLedgerRecord[] = [];
+   private appState = new Map<string, unknown>();
++  private simulationItems: Array<Record<string, unknown>> = [];
++  private archivedEntities = new Set<string>();
+   private persistFilePath: string | null;
+ 
+   constructor(options?: { persistFilePath?: string }) {
+@@ -387,6 +389,56 @@ export class MemoryRepository implements DataRepository {
+     this.flushToFile();
+   }
+ 
++  async listSimulation() {
++    return this.simulationItems.filter((i) => !i.archived_at);
++  }
++  async runSimulation(feature: string, role: string, payload: unknown) {
++    const item = {
++      id: 'sim-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
++      feature,
++      role,
++      label: 'Simulasi',
++      payload: payload || {},
++      archived_at: null,
++      created_at: nowIso(),
++    };
++    this.simulationItems.unshift(item);
++    return item;
++  }
++  async resetSimulation() {
++    let count = 0;
++    for (const item of this.simulationItems) {
++      if (!item.archived_at) {
++        item.archived_at = nowIso();
++        count++;
++      }
++    }
++    return count;
++  }
++  async listArchived() {
++    return [...this.archivedEntities].map((key) => {
++      const [entity_type, ...rest] = key.split(':');
++      return { entity_type, entity_id: rest.join(':') };
++    });
++  }
++  async archiveEntities(entityType: string, ids: string[]) {
++    for (const id of ids) this.archivedEntities.add(`${entityType}:${id}`);
++    return ids.length;
++  }
++  async listReviews() {
++    return [...this.ratings.values()]
++      .filter((r) => !this.archivedEntities.has(`review:${r.id}`))
++      .map((r) => ({
++        id: r.id,
++        order_id: r.order_id,
++        rating: r.rating,
++        comment: r.comment,
++        created_at: r.created_at,
++        passenger_name: this.users.get(r.customer_id)?.full_name || null,
++        driver_name: r.driver_id ? this.users.get(r.driver_id)?.full_name || null : null,
++      }));
++  }
++
+   async ping(): Promise<boolean> {
+     return true;
+   }
+diff --git a/src/App.tsx b/src/App.tsx
+index cf88ac9..8e95a57 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -2328,6 +2328,24 @@ export default function App() {
+       }
+     );
+ 
++    const recordSimulationOrder = () => {
++      // Order simulasi tetap masuk database admin (tab Simulasi) dengan
++      // kode/rute/layanan/tarif/status, terpisah dari data asli.
++      kamojekApi
++        .recordSimulation('order', 'penumpang', {
++          kode: orderId,
++          layanan: newOrder.vehicleName,
++          jemput: pickup.name,
++          tujuan: destination.name,
++          jarakKm: Number(newOrder.distanceKm.toFixed(1)),
++          tarif: fare,
++          pembayaran: chosenMethod,
++          status: newOrder.status,
++          wilayah: activeCityLabel,
++        })
++        .catch(() => {});
++    };
++
+     // Real backend sync when backend is reachable and user has an active session token.
+     // Falls back seamlessly to local simulation mode otherwise.
+     if (
+@@ -2380,11 +2398,13 @@ export default function App() {
+         .catch(() => {
+           // Preview stays functional in local simulation mode if backend is unreachable
+           pushToast('Mode simulasi aktif', 'Backend tidak terjangkau; order dilanjutkan lokal.');
++          recordSimulationOrder();
+           startDriverBidSimulation(selectedVehicle, fare, orderId);
+         });
+       return;
+     }
+ 
++    recordSimulationOrder();
+     startDriverBidSimulation(selectedVehicle, fare, orderId);
+   };
+ 
+diff --git a/src/components/AdminDashboard.tsx b/src/components/AdminDashboard.tsx
+index f474133..db401e8 100644
+--- a/src/components/AdminDashboard.tsx
++++ b/src/components/AdminDashboard.tsx
+@@ -3080,7 +3080,24 @@ export function AdminDashboard({
+                 }`}
+               >
+                 <span>
+-                  <b>{it.feature}</b> · {it.role} · {new Date(it.created_at).toLocaleString('id-ID')}
++                  <b>{it.feature}</b> · {it.role} · {formatShortDate(it.created_at)}
++                  {it.payload && typeof it.payload === 'object' && (
++                    <span className="block text-xs opacity-80 mt-0.5">
++                      {[
++                        it.payload.kode,
++                        it.payload.layanan,
++                        it.payload.jemput && it.payload.tujuan
++                          ? `${it.payload.jemput} → ${it.payload.tujuan}`
++                          : null,
++                        it.payload.jarakKm ? `${it.payload.jarakKm} km` : null,
++                        it.payload.tarif ? formatRupiah(it.payload.tarif) : null,
++                        it.payload.pembayaran,
++                        it.payload.status,
++                      ]
++                        .filter(Boolean)
++                        .join(' · ')}
++                    </span>
++                  )}
+                 </span>
+                 <span className={`font-bold ${theme === 'dark' ? 'text-amber-400' : 'text-amber-600'}`}>
+                   Simulasi
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index 0d3c6a2..efb48b5 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -924,6 +924,13 @@ export const kamojekApi = {
+     return apiRequest<{ users: ApiUser[] }>(`/api/admin/users${q}`, { method: 'GET' });
+   },
+ 
++  recordSimulation(feature: 'order' | 'daftar' | 'dukungan' | 'rating', role: string, payload: Record<string, unknown>) {
++    return apiRequest<{ item: { id: string } }>('/api/simulation/records', {
++      method: 'POST',
++      body: JSON.stringify({ feature, role, payload }),
++    });
++  },
++
+   adminReviews() { return apiRequest<{ reviews: any[] }>('/api/admin/reviews', { method: 'GET' }); },
+   adminArchived() { return apiRequest<{ archived: any[] }>('/api/admin/archived', { method: 'GET' }); },
+   adminArchive(entityType: string, ids: string[]) { return apiRequest('/api/admin/archive', { method: 'POST', body: JSON.stringify({ entityType, ids }) }); },
+-- 
+2.43.0
+
+
+From 160342048c98ab7fa7cf13781636647ff6121ab2 Mon Sep 17 00:00:00 2001
+From: Scout <alkencanistore@gmail.com>
+Date: Fri, 1 Jan 2027 12:23:35 +0000
+Subject: [PATCH 3/4] Penawaran driver urut terdekat dengan jarak ke jemput
+
+---
+ src/App.tsx                        | 1 +
+ src/components/DriverBidsSheet.tsx | 9 ++++++---
+ src/types.ts                       | 2 ++
+ 3 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/App.tsx b/src/App.tsx
+index 8e95a57..823d06b 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1897,6 +1897,7 @@ export default function App() {
+         badge: badge ?? (drv.platinum ? 'Pengemudi Platinum' : undefined),
+         price: priceOverride ?? offeredPrice,
+         etaMin: idx + 1 + Math.floor(Math.random() * 3),
++        driverDistanceKm: Number(((idx + 1) * 0.6 + Math.random() * 0.4).toFixed(1)),
+         avatarInitials: drv.initials,
+         avatarColor: drv.color,
+         expiresAt: Date.now() + durationMs,
+diff --git a/src/components/DriverBidsSheet.tsx b/src/components/DriverBidsSheet.tsx
+index 7510f14..2c03d7a 100644
+--- a/src/components/DriverBidsSheet.tsx
++++ b/src/components/DriverBidsSheet.tsx
+@@ -78,7 +78,10 @@ export function DriverBidsSheet({
+     return () => window.clearInterval(id);
+   }, []);
+ 
+-  const visibleOffers = offers.filter((o) => o.status === 'active' && o.expiresAt > now);
++  // Terdekat dulu: urut ETA/jarak driver ke titik jemput.
++  const visibleOffers = offers
++    .filter((o) => o.status === 'active' && o.expiresAt > now)
++    .sort((a, b) => a.etaMin - b.etaMin || (a.driverDistanceKm || 99) - (b.driverDistanceKm || 99));
+   const visibleCount = visibleOffers.length;
+   const alertCaps = getOfferAlertWebLimitations();
+   const effectiveAudioStatus = audioStatus ?? alertCaps.audioStatus;
+@@ -281,9 +284,9 @@ export function DriverBidsSheet({
+                         {offer.etaMin} mnt
+                       </span>
+                     </div>
+-                    {typeof distanceKm === 'number' && distanceKm > 0 && (
++                    {typeof offer.driverDistanceKm === 'number' && offer.driverDistanceKm > 0 && (
+                       <span className="text-xs font-semibold text-white/80 tabular-nums shrink-0">
+-                        {formatDistance(distanceKm)}
++                        {formatDistance(offer.driverDistanceKm)} dari jemput
+                       </span>
+                     )}
+                   </div>
+diff --git a/src/types.ts b/src/types.ts
+index 4f52a71..54acf64 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -112,6 +112,8 @@ export interface DriverOffer {
+   badge?: 'Tarif Anda' | 'Pengemudi Platinum';
+   price: number;
+   etaMin: number;
++  /** Jarak driver ke titik jemput (km), bukan jarak perjalanan. */
++  driverDistanceKm?: number;
+   avatarInitials: string;
+   avatarColor: string;
+   expiresAt: number;
+-- 
+2.43.0
+
+
+From 9a1ffcaa0be87b5a3a7b705de7cb93747e2850b8 Mon Sep 17 00:00:00 2001
+From: Scout <alkencanistore@gmail.com>
+Date: Fri, 1 Jan 2027 12:25:09 +0000
+Subject: [PATCH 4/4] Validasi kurir/kargo/dukungan, antarkota, alamat, riwayat
+ detail
+
+---
+ src/App.tsx                       | 39 +++++++++++----
+ src/components/CourierFlow.tsx    |  6 ++-
+ src/components/SecondaryViews.tsx | 79 +++++++++++++++++++++++++++++--
+ 3 files changed, 110 insertions(+), 14 deletions(-)
+
+diff --git a/src/App.tsx b/src/App.tsx
+index 823d06b..23cda42 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -25,6 +25,7 @@ import {
+ } from 'lucide-react';
+ import {
+   DEFAULT_INDONESIA_TARIFFS,
++  INDONESIA_REGIONS,
+   PARCEL_SIZES,
+   VEHICLE_OPTIONS,
+   calculateRecommendedFare,
+@@ -2386,7 +2387,10 @@ export default function App() {
+                 ? {
+                     ...o,
+                     id: serverOrder.id,
+-                    fareOffered: serverOrder.total_amount,
++                    // Tarif penawaran yang sudah diterima tidak ditimpa
++                    // hitungan server yang responsnya datang terlambat.
++                    fareOffered:
++                      o.status === 'mencari' ? serverOrder.total_amount : o.fareOffered,
+                     distanceKm: serverOrder.distance_km || o.distanceKm,
+                   }
+                 : o
+@@ -2674,13 +2678,27 @@ export default function App() {
+   };
+ 
+   const handleStartIntercity = (r: { from: string; to: string; distanceKm: number; estPrice: number }) => {
+-    const destLandmark =
+-      (activeRegion?.suggestedPlaces || []).find((l) =>
+-        l.name.toLowerCase().includes(r.to.toLowerCase().split(' ')[0])
+-      ) || null;
+-    if (destLandmark) {
++    const cityPlace = (cityName: string) => {
++      const region = INDONESIA_REGIONS.find(
++        (reg) => reg.name.toLowerCase() === cityName.toLowerCase()
++      );
++      return region
++        ? {
++            id: `antarkota-${region.id}`,
++            name: region.name,
++            address: region.province,
++            lat: region.center.lat,
++            lng: region.center.lng,
++            category: 'Kota',
++          }
++        : null;
++    };
++    const originPlace = cityPlace(r.from);
++    const destPlace = cityPlace(r.to);
++    if (destPlace) {
+       setSelectedVehicle('mobil');
+-      setDestination(destLandmark);
++      if (originPlace) setPickup(originPlace);
++      setDestination(destPlace);
+       setCustomFare(r.estPrice);
+       setStage('fare_offer');
+       return;
+@@ -4013,7 +4031,7 @@ export default function App() {
+               </a>
+             )}
+             <a
+-              href="tel:081234567890"
++              href="tel:+628134595671"
+               className="min-h-[48px] rounded-2xl bg-[#2A2A2A] hover:bg-[#353535] border border-white/15 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+             >
+               <PhoneCall className="w-4 h-4 text-[#E51E2B]" />
+@@ -4737,6 +4755,11 @@ export default function App() {
+             setSavedPlaces((prev) => prev.filter((p) => p.id !== id))
+           }
+           onPickSavedPlace={(place) => handleSelectDestination(place)}
++          onAddSavedPlace={() => {
++            setSecondaryPage(null);
++            setRouteFocusField('destination');
++            setStage('route_search');
++          }}
+           onMarkNotificationsRead={() =>
+             setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+           }
+diff --git a/src/components/CourierFlow.tsx b/src/components/CourierFlow.tsx
+index 847fc1c..59650c2 100644
+--- a/src/components/CourierFlow.tsx
++++ b/src/components/CourierFlow.tsx
+@@ -65,6 +65,10 @@ export function CourierDetailsSheet({
+       setErrorMsg('Tulis daftar barang atau makanan yang dititip belikan.');
+       return;
+     }
++    if (!isJastip && !details.comment.trim()) {
++      setErrorMsg('Tulis isi paket yang dikirim (jenis barang & perkiraan berat).');
++      return;
++    }
+     if (!isValidIdPhone(details.senderPhone)) {
+       setErrorMsg('Nomor ponsel pengirim belum valid.');
+       return;
+@@ -379,7 +383,7 @@ export function CourierDetailsSheet({
+                 maxLength={200}
+                 value={details.comment}
+                 onChange={(e) => setDetails((d) => ({ ...d, comment: e.target.value }))}
+-                placeholder="Komentar untuk kurir"
++                placeholder={isJastip ? "Komentar untuk kurir" : "Isi paket: jenis barang & perkiraan berat *"}
+                 className="w-full px-4 py-3 rounded-2xl bg-[#262626] text-sm text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#E51E2B]/60 resize-none"
+               />
+               <div className="flex items-center justify-between text-[11px] text-white/45 mt-1 px-1">
+diff --git a/src/components/SecondaryViews.tsx b/src/components/SecondaryViews.tsx
+index c38cd4f..2d7bab7 100644
+--- a/src/components/SecondaryViews.tsx
++++ b/src/components/SecondaryViews.tsx
+@@ -48,6 +48,7 @@ import { formatDistance, formatPhoneDisplay, formatRupiah, formatShortDate } fro
+ import { AudioReadinessState, NotificationPermissionState, isVibrationSupported } from '../lib/notifications';
+ import { isNativeBiometricPlatform } from '../utils/biometric';
+ import { KAMOJ_SOCIAL_LINKS, ServiceLineIcon, SocialLinksRow, WhatsAppBrandIcon } from './Icons';
++import { kamojekApi } from '../lib/api';
+ 
+ interface SecondaryViewsProps {
+   page: SidebarPage;
+@@ -64,6 +65,7 @@ interface SecondaryViewsProps {
+   onClose: () => void;
+   onRemoveSavedPlace: (id: string) => void;
+   onPickSavedPlace: (place: Place) => void;
++  onAddSavedPlace?: () => void;
+   onMarkNotificationsRead: () => void;
+   onMarkSingleNotificationRead: (id: string) => void;
+   onDeleteNotification: (id: string) => void;
+@@ -117,6 +119,7 @@ export function SecondaryViews({
+   onClose,
+   onRemoveSavedPlace,
+   onPickSavedPlace,
++  onAddSavedPlace,
+   onMarkNotificationsRead,
+   onMarkSingleNotificationRead,
+   onDeleteNotification,
+@@ -150,6 +153,7 @@ export function SecondaryViews({
+   const [editEmail, setEditEmail] = useState(user.email);
+   const [supportMsg, setSupportMsg] = useState('');
+   const [cargoNote, setCargoNote] = useState('');
++  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+ 
+   // Editable regional tariff state
+   const [editingRegionKey, setEditingRegionKey] = useState<string>(
+@@ -275,7 +279,10 @@ export function SecondaryViews({
+                     return (
+                       <article
+                         key={order.id}
+-                        className="rounded-2xl bg-[#242424] p-4 border border-white/12 space-y-2"
++                        onClick={() =>
++                          setExpandedOrderId((prev) => (prev === order.id ? null : order.id))
++                        }
++                        className="rounded-2xl bg-[#242424] p-4 border border-white/12 space-y-2 cursor-pointer"
+                       >
+                         <div className="flex items-center justify-between gap-2 text-xs">
+                           <span className="inline-flex items-center gap-1.5 text-white/80 tabular-nums">
+@@ -358,6 +365,32 @@ export function SecondaryViews({
+                             </button>
+                           )
+                         )}
++                        {expandedOrderId === order.id && (
++                          <div className="rounded-xl bg-[#1C1C1C] border border-white/[0.06] p-3 text-xs text-white/80 space-y-1">
++                            <div>Kode order: <b className="text-white">{order.id}</b></div>
++                            <div>Jemput: {order.pickup.name} — {order.pickup.address}</div>
++                            <div>Tujuan: {order.destination.name} — {order.destination.address}</div>
++                            <div>
++                              {formatDistance(order.distanceKm)} · {order.durationMin} mnt ·{' '}
++                              {order.paymentMethod.toUpperCase()}
++                              {order.paymentStatus === 'paid_simulasi' ? ' (Lunas Simulasi)' : ''}
++                            </div>
++                            {order.driverName && (
++                              <div>
++                                Driver: {order.driverName}
++                                {order.driverVehicle ? ` · ${order.driverVehicle}` : ''}
++                                {order.driverPlate ? ` · ${order.driverPlate}` : ''}
++                              </div>
++                            )}
++                            {order.courier?.comment && <div>Isi paket: {order.courier.comment}</div>}
++                            {order.courier?.jastipItemNote && (
++                              <div>Daftar jastip: {order.courier.jastipItemNote}</div>
++                            )}
++                            <div className="font-extrabold text-white">
++                              Tarif: {formatRupiah(order.fareOffered)}
++                            </div>
++                          </div>
++                        )}
+                         {order.cancelReason && (
+                           <div className="text-xs text-red-300/80">
+                             Alasan batal: {order.cancelReason}
+@@ -381,6 +414,15 @@ export function SecondaryViews({
+                   <p className="text-xs text-white/45 mt-1">
+                     Ketuk ikon bookmark saat mencari tujuan di kota mana pun di Indonesia untuk menyimpannya di sini.
+                   </p>
++                  {onAddSavedPlace && (
++                    <button
++                      type="button"
++                      onClick={onAddSavedPlace}
++                      className="mt-4 min-h-[48px] px-6 rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white text-sm font-extrabold transition-colors"
++                    >
++                      Tambah alamat
++                    </button>
++                  )}
+                 </div>
+               ) : (
+                 <div className="space-y-2.5">
+@@ -661,7 +703,7 @@ export function SecondaryViews({
+                   />
+                 </div>
+                 <div className="px-4 py-3 rounded-2xl bg-[#1E1E1E] border border-white/[0.06]">
+-                  <div className="text-xs text-white/45 mb-0.5">Nomor WhatsApp terdaftar</div>
++                  <div className="text-xs text-white/45 mb-0.5">Nomor WhatsApp Anda (terdaftar)</div>
+                   <div className="text-sm font-semibold text-white/80 tabular-nums">
+                     {formatPhoneDisplay(user.phone)}
+                   </div>
+@@ -859,9 +901,21 @@ export function SecondaryViews({
+               <button
+                 type="button"
+                 onClick={() => {
+-                  if (!supportMsg.trim()) return;
++                  if (!supportMsg.trim()) {
++                    onTriggerToast('Tulis pesan dukungan dulu');
++                    return;
++                  }
++                  const pesan = supportMsg.trim().slice(0, 1000);
++                  kamojekApi
++                    .recordSimulation('dukungan', 'penumpang', {
++                      jenis: 'dukungan',
++                      pesan,
++                      nama: user.name || '',
++                      wilayah: activeCityLabel,
++                    })
++                    .then(() => onTriggerToast('Pesan dukungan terkirim ke admin'))
++                    .catch(() => onTriggerToast('Gagal mengirim pesan, coba lagi'));
+                   setSupportMsg('');
+-                  onTriggerToast('Pesan dukungan tercatat (demo lokal)');
+                 }}
+                 className="w-full min-h-[52px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-sm transition-colors"
+               >
+@@ -1022,8 +1076,23 @@ export function SecondaryViews({
+               <button
+                 type="button"
+                 onClick={() => {
++                  if (!cargoNote.trim()) {
++                    onTriggerToast('Isi jenis barang & perkiraan berat dulu');
++                    return;
++                  }
++                  kamojekApi
++                    .recordSimulation('dukungan', 'penumpang', {
++                      jenis: 'kargo',
++                      catatan: cargoNote.trim().slice(0, 500),
++                      wilayah: activeCityLabel,
++                    })
++                    .then(() =>
++                      onTriggerToast('Permintaan kargo tercatat, admin akan menindaklanjuti')
++                    )
++                    .catch(() =>
++                      onTriggerToast('Gagal mencatat permintaan kargo, coba lagi')
++                    );
+                   setCargoNote('');
+-                  onTriggerToast('Permintaan kargo tersimpan (demo lokal)');
+                 }}
+                 className="w-full min-h-[52px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-sm transition-colors"
+               >
+-- 
+2.43.0
+
