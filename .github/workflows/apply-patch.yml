@@ -1,0 +1,42 @@
+name: Terapkan patch sementara
+
+on:
+  push:
+    branches:
+      - fix/daftar-mitra-order-admin
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/daftar-mitra-order-admin
+          fetch-depth: 0
+      - name: Terapkan patch
+        run: |
+          git apply --stat kamoj-fix.patch
+          git apply kamoj-fix.patch
+          rm kamoj-fix.patch .github/workflows/apply-patch.yml
+          git status --short
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verifikasi lint dan build
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+      - name: Commit hasil patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "fix: daftar mitra SKCK, order, admin, map, dan validasi"
+          git push origin HEAD:fix/daftar-mitra-order-admin
