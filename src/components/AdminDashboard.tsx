@@ -654,7 +654,7 @@ export function AdminDashboard({
       notes: s.notes,
     }));
 
-    return [...fromRides, ...fromFood, ...fromDesign, ...fromSeed].sort(
+    return [...fromRides].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }, [rideOrders, foodOrders, designOrders, seedOrders]);
