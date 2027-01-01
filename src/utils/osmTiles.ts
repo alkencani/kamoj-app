@@ -10,11 +10,11 @@ export interface TileProvider {
 
 export const MAP_TILE_PROVIDERS: TileProvider[] = [
   {
-    name: 'OpenStreetMap',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors',
-    subdomains: '',
-    maxNativeZoom: 19,
+    name: 'CARTO Voyager',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    subdomains: 'abcd',
+    maxNativeZoom: 20,
   },
   {
     name: 'OpenStreetMap France',
@@ -35,13 +35,6 @@ export const MAP_TILE_PROVIDERS: TileProvider[] = [
     attribution: '&copy; OpenStreetMap contributors, HOT',
     subdomains: 'abc',
     maxNativeZoom: 18,
-  },
-  {
-    name: 'CARTO Voyager',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-    subdomains: 'abcd',
-    maxNativeZoom: 20,
   },
   {
     name: 'Esri World Street Map',
