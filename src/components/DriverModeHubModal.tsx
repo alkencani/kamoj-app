@@ -183,7 +183,7 @@ export function DriverModeHubModal({
       const dataUrl = await readAndCompressImage(file);
       let remoteUrl: string | undefined;
       try {
-        const hasBackend = await detectBackendAvailable();
+        const hasBackend = await detectBackendAvailable({ force: true });
         if (hasBackend) {
           const uploaded = await kamojekApi.uploadDriverDoc(file);
           remoteUrl = uploaded.url;
@@ -455,7 +455,7 @@ export function DriverModeHubModal({
       const serviceType = type === 'kurir' ? 'kurir' : selectedVehicleType;
       const resolvedAddress = formData.address.trim() || `Domisili ${activeCityLabel}`;
 
-      const hasBackend = await detectBackendAvailable();
+      const hasBackend = await detectBackendAvailable({ force: true });
       if (!hasBackend) {
         throw new Error('Server backend belum terhubung. Pendaftaran driver hanya dapat dikirim saat backend aktif.');
       }

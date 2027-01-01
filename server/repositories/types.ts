@@ -150,6 +150,12 @@ export type ReviewWithdrawalResult =
 export interface DataRepository {
   ping(): Promise<boolean>;
   close(): Promise<void>;
+  getAppState(userId: string): Promise<Record<string, unknown>>;
+  migrateAppState(
+    userId: string,
+    entries: Record<string, unknown>
+  ): Promise<Record<string, unknown>>;
+  setAppState(userId: string, key: string, value: unknown): Promise<void>;
 
   // Users & profiles
   findUserByEmail(email: string): Promise<UserRecord | null>;

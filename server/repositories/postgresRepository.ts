@@ -1748,6 +1748,54 @@ export class PostgresRepository implements DataRepository {
     return res.rows as AuditLogRecord[];
   }
 
+  async getAppState(userId: string): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      'SELECT state_key, state_value FROM user_app_state WHERE user_id = $1',
+      [userId]
+    );
+    return Object.fromEntries(
+      res.rows.map((row: { state_key: string; state_value: unknown }) => [
+        row.state_key,
+        row.state_value,
+      ])
+    );
+  }
+
+  async migrateAppState(
+    userId: string,
+    entries: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const [key, value] of Object.entries(entries)) {
+        await client.query(
+          `INSERT INTO user_app_state (user_id, state_key, state_value)
+           VALUES ($1, $2, $3::jsonb)
+           ON CONFLICT (user_id, state_key) DO NOTHING`,
+          [userId, key, JSON.stringify(value)]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return this.getAppState(userId);
+  }
+
+  async setAppState(userId: string, key: string, value: unknown): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO user_app_state (user_id, state_key, state_value)
+       VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (user_id, state_key)
+       DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = now()`,
+      [userId, key, JSON.stringify(value)]
+    );
+  }
+
   async ensureDriverWallet(driverId: string): Promise<DriverWalletRecord> {
     await this.pool.query(
       `INSERT INTO driver_wallets (user_id, balance, held_balance)

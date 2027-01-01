@@ -143,15 +143,19 @@ import {
   isBackendConfigured,
   kamojekApi,
   setAuthToken,
+  subscribeToAuthToken,
 } from './lib/api';
+import { activateAppStateSync, pauseAppStateSync } from './lib/appStateSync';
 import { kamojekRealtime } from './lib/realtime';
 import {
   AudioReadinessState,
   NotificationPermissionState,
+  createNotificationDeduper,
   dispatchOrderNotification,
   ensureAndroidOrderChannel,
   getNotificationAudioStatus,
   getNotificationPermissionStatus,
+  isNativeAndroid,
   playNotificationChime,
   registerFirstInteractionAudioUnlock,
   requestAppNotificationPermission,
@@ -384,7 +388,7 @@ export default function App() {
       hasPasskey: Boolean(saved?.hasPasskey),
       locationEnabled: Boolean(saved?.locationEnabled),
       onboardingDone: Boolean(saved?.onboardingDone),
-      loggedIn: Boolean(saved?.loggedIn),
+      loggedIn: false,
     };
   });
   const [orders, setOrders] = useState<RideOrder[]>(() => {
@@ -492,6 +496,8 @@ export default function App() {
   const [activeOfferCount, setActiveOfferCount] = useState<number>(0);
   const notifSoundRef = useRef<boolean>(notificationSoundEnabled);
   const notifVibrateRef = useRef<boolean>(notificationVibrateEnabled);
+  const seenNotificationEventsRef = useRef(createNotificationDeduper());
+  const seenChatMessagesRef = useRef(createNotificationDeduper());
   const backActionRef = useRef<() => void>(() => {});
 
   // Booking state
@@ -546,7 +552,7 @@ export default function App() {
   );
   const returnToFoodRef = useRef(false);
 
-  // Design state (localStorage simulation)
+  // Design state; persisted per account through the app-state API.
   const [designOrders, setDesignOrders] = useState<DesignOrder[]>(() =>
     loadStorage(STORAGE_KEYS.designOrders, [])
   );
@@ -775,26 +781,6 @@ export default function App() {
     () => saveStorage(STORAGE_KEYS.fingerprintSetupPromptSeen, fingerprintSetupPromptSeen),
     [fingerprintSetupPromptSeen]
   );
-  useEffect(() => {
-    // Jika pengguna punya akun tersimpan dari versi sebelumnya, pastikan loggedOutGate selalu false
-    const hasAccount = Boolean(
-      user.loggedIn || user.onboardingDone || (rememberedUser && (rememberedUser.name || rememberedUser.email))
-    );
-    if (hasAccount && !user.loggedIn) {
-      const restored: UserProfile = {
-        ...user,
-        name: user.name || rememberedUser?.name || 'Pengguna KamOjek',
-        email: user.email || rememberedUser?.email || '',
-        phone: user.phone || rememberedUser?.phone || '',
-        onboardingDone: true,
-        loggedIn: true,
-      };
-      setUser(restored);
-      saveStorage(STORAGE_KEYS.user, restored);
-    }
-    saveStorage(STORAGE_KEYS.loggedOutGate, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   useEffect(
     () => saveStorage(STORAGE_KEYS.appCommissionPercent, appCommissionPercent),
     [appCommissionPercent]
@@ -825,6 +811,14 @@ export default function App() {
       .getNotifications()
       .then(({ notifications: srvNotifs }) => {
         if (!Array.isArray(srvNotifs) || srvNotifs.length === 0) return;
+        for (const notification of srvNotifs) {
+          seenNotificationEventsRef.current(`server:${notification.id}`);
+          if (notification.order_id) {
+            seenNotificationEventsRef.current(
+              `order:${notification.order_id}:${notification.title}:${notification.body}`
+            );
+          }
+        }
         setNotifications((prev) => {
           const existingIds = new Set(prev.map((n) => n.id));
           const mapped: AppNotification[] = srvNotifs
@@ -880,21 +874,51 @@ export default function App() {
           }
         }
       } else if (msg.event === 'notification' && msg.data && typeof msg.data === 'object') {
-        const n = msg.data as { id?: string; title?: string; body?: string; orderId?: string };
+        const n = msg.data as {
+          id?: string;
+          title?: string;
+          body?: string;
+          orderId?: string;
+          orderType?: NotificationOrderType;
+          serviceLabel?: string;
+          statusLabel?: string;
+        };
         if (n.title) {
-          setNotifications((prev) => [
-            {
-              id: n.id || `srv-${Date.now()}`,
-              title: n.title!,
-              body: n.body || '',
-              time: new Date().toISOString(),
-              read: false,
-              orderId: n.orderId,
-              isSample: false,
-            },
-            ...prev,
-          ]);
+          const notificationId = n.id || `srv-${Date.now()}`;
+          const eventKey = n.orderId
+            ? `order:${n.orderId}:${n.title}:${n.body || ''}`
+            : `server:${notificationId}`;
+          if (!seenNotificationEventsRef.current(eventKey)) return;
+          setNotifications((prev) => prev.some((item) => item.id === notificationId)
+            ? prev
+            : [
+                {
+                  id: notificationId,
+                  title: n.title!,
+                  body: n.body || '',
+                  time: new Date().toISOString(),
+                  read: false,
+                  orderId: n.orderId,
+                  orderType: n.orderType,
+                  serviceLabel: n.serviceLabel,
+                  statusLabel: n.statusLabel,
+                  isSample: false,
+                },
+                ...prev,
+              ].slice(0, 60));
           pushToast(n.title, n.body);
+          void dispatchOrderNotification({
+            title: n.title,
+            body: n.body || '',
+            orderId: n.orderId,
+            orderType: n.orderType,
+            serviceLabel: n.serviceLabel,
+            statusLabel: n.statusLabel,
+            soundEnabled: notifSoundRef.current,
+            vibrateEnabled: notifVibrateRef.current,
+          }).catch((error) => {
+            console.error('Gagal memutar bunyi notifikasi backend.', error);
+          });
         }
       } else if (
         msg.event === 'chat_message' &&
@@ -903,7 +927,20 @@ export default function App() {
         typeof msg.data === 'object'
       ) {
         const m = msg.data as { id: string; sender_role: string; body: string; created_at: string };
+        if (!seenChatMessagesRef.current(m.id)) return;
         setTripChatMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+        if (m.sender_role !== 'customer') {
+          void dispatchOrderNotification({
+            title: 'Pesan baru',
+            body: m.body,
+            orderId: msg.orderId,
+            orderType: 'ride',
+            soundEnabled: notifSoundRef.current,
+            vibrateEnabled: notifVibrateRef.current,
+          }).catch((error) => {
+            console.error('Gagal memutar bunyi pesan chat.', error);
+          });
+        }
       }
     });
 
@@ -1217,6 +1254,168 @@ export default function App() {
     }, 4500);
   };
 
+  useEffect(() => {
+    const applyStoredAppState = (state: Record<string, unknown>) => {
+      const savedUser = state[STORAGE_KEYS.user];
+      if (savedUser && typeof savedUser === 'object' && !Array.isArray(savedUser)) {
+        setUser((current) => {
+          const remote = savedUser as Partial<UserProfile>;
+          return {
+            ...current,
+            ...remote,
+            loggedIn: current.loggedIn,
+            onboardingDone: current.onboardingDone || Boolean(remote.onboardingDone),
+          };
+        });
+      }
+      if (Array.isArray(state[STORAGE_KEYS.orders])) {
+        setOrders(state[STORAGE_KEYS.orders] as RideOrder[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.savedPlaces])) {
+        setSavedPlaces(state[STORAGE_KEYS.savedPlaces] as Place[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.notifications])) {
+        setNotifications(state[STORAGE_KEYS.notifications] as AppNotification[]);
+      }
+      if (typeof state[STORAGE_KEYS.notificationSound] === 'boolean') {
+        setNotificationSoundEnabled(state[STORAGE_KEYS.notificationSound] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.notificationVibrate] === 'boolean') {
+        setNotificationVibrateEnabled(state[STORAGE_KEYS.notificationVibrate] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.driverOnline] === 'boolean') {
+        setDriverOnline(state[STORAGE_KEYS.driverOnline] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.autoLocationEnabled] === 'boolean') {
+        setAutoLocationEnabled(state[STORAGE_KEYS.autoLocationEnabled] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.regionId] === 'string') {
+        setActiveRegionId(state[STORAGE_KEYS.regionId] as string);
+      }
+      if (typeof state[STORAGE_KEYS.cityLabel] === 'string') {
+        setActiveCityLabel(state[STORAGE_KEYS.cityLabel] as string);
+      }
+      if (typeof state[STORAGE_KEYS.citySelected] === 'boolean') {
+        setCitySelected(state[STORAGE_KEYS.citySelected] as boolean);
+      }
+      if (Object.hasOwn(state, STORAGE_KEYS.tariffOverrides)) {
+        setTariffOverrides(
+          sanitizeTariffOverrides(
+            state[STORAGE_KEYS.tariffOverrides] as Record<string, Partial<RegionTariffTable>>
+          )
+        );
+      }
+      if (Object.hasOwn(state, STORAGE_KEYS.pickup)) {
+        setPickup(state[STORAGE_KEYS.pickup] as Place);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.foodCart])) {
+        setFoodCart(state[STORAGE_KEYS.foodCart] as CartItem[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.foodOrders])) {
+        setFoodOrders(state[STORAGE_KEYS.foodOrders] as FoodOrder[]);
+      }
+      if (Object.hasOwn(state, STORAGE_KEYS.activeFoodOrderId)) {
+        setActiveFoodOrderId(state[STORAGE_KEYS.activeFoodOrderId] as string | null);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.designOrders])) {
+        setDesignOrders(state[STORAGE_KEYS.designOrders] as DesignOrder[]);
+      }
+      if (typeof state[STORAGE_KEYS.adminName] === 'string') {
+        setAdminName(state[STORAGE_KEYS.adminName] as string);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminAccounts])) {
+        setAdminAccounts(state[STORAGE_KEYS.adminAccounts] as AdminAccount[]);
+      }
+      if (typeof state[STORAGE_KEYS.currentAdminId] === 'string') {
+        setCurrentAdminId(state[STORAGE_KEYS.currentAdminId] as string);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminAuditLogs])) {
+        setAdminAuditLogs(state[STORAGE_KEYS.adminAuditLogs] as AdminAuditLogEntry[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminSeedOrders])) {
+        setAdminSeedOrders(state[STORAGE_KEYS.adminSeedOrders] as AdminSeedOrder[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminDrivers])) {
+        setAdminDrivers(state[STORAGE_KEYS.adminDrivers] as AdminDriver[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminReviews])) {
+        setDriverReviews(state[STORAGE_KEYS.adminReviews] as DriverReview[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.adminPromos])) {
+        setAdminPromos(state[STORAGE_KEYS.adminPromos] as AdminPromo[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.designCatalog])) {
+        setDesignCatalog(state[STORAGE_KEYS.designCatalog] as DesignItem[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.designServices])) {
+        setDesignServices(state[STORAGE_KEYS.designServices] as DesignServicePackage[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.ebookCatalog])) {
+        setEbookCatalog(state[STORAGE_KEYS.ebookCatalog] as EbookItem[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.videoCatalog])) {
+        setVideoCatalog(state[STORAGE_KEYS.videoCatalog] as VideoItem[]);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.videoServices])) {
+        setVideoServices(state[STORAGE_KEYS.videoServices] as VideoServicePackage[]);
+      }
+      if (typeof state[STORAGE_KEYS.foodServiceFee] === 'number') {
+        setFoodServiceFee(state[STORAGE_KEYS.foodServiceFee] as number);
+      }
+      if (state[STORAGE_KEYS.fareBidSteps] && typeof state[STORAGE_KEYS.fareBidSteps] === 'object') {
+        setFareBidSteps(state[STORAGE_KEYS.fareBidSteps] as FareBidSteps);
+      }
+      if (typeof state[STORAGE_KEYS.appCommissionPercent] === 'number') {
+        setAppCommissionPercent(state[STORAGE_KEYS.appCommissionPercent] as number);
+      }
+      if (Array.isArray(state[STORAGE_KEYS.driverApplications])) {
+        setDriverApplications(state[STORAGE_KEYS.driverApplications] as DriverApplication[]);
+      }
+      if (Object.hasOwn(state, STORAGE_KEYS.activeDriverApplicationId)) {
+        setActiveDriverApplicationId(
+          state[STORAGE_KEYS.activeDriverApplicationId] as string | null
+        );
+      }
+      if (Object.hasOwn(state, STORAGE_KEYS.rememberedUser)) {
+        setRememberedUser(state[STORAGE_KEYS.rememberedUser] as RememberedUser | null);
+      }
+      if (typeof state[STORAGE_KEYS.rememberEnabled] === 'boolean') {
+        setRememberEnabled(state[STORAGE_KEYS.rememberEnabled] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.fingerprintLockEnabled] === 'boolean') {
+        setFingerprintLockEnabled(state[STORAGE_KEYS.fingerprintLockEnabled] as boolean);
+      }
+      if (typeof state[STORAGE_KEYS.fingerprintSetupPromptSeen] === 'boolean') {
+        setFingerprintSetupPromptSeen(state[STORAGE_KEYS.fingerprintSetupPromptSeen] as boolean);
+      }
+    };
+
+    const unsubscribe = subscribeToAuthToken((token) => {
+      if (!token) {
+        pauseAppStateSync();
+        return;
+      }
+      void activateAppStateSync()
+        .then(applyStoredAppState)
+        .catch((error) => {
+          console.error('Gagal memuat atau memigrasikan data akun dari backend.', error);
+          pushToast(
+            'Data belum tersinkron',
+            'Data perangkat belum dipindahkan ke database. Periksa koneksi, lalu masuk kembali.'
+          );
+        });
+    });
+    const onSyncError = () =>
+      pushToast('Data belum tersimpan', 'Perubahan tidak berhasil mencapai database.');
+    window.addEventListener('kamoj:app-state-sync-error', onSyncError);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('kamoj:app-state-sync-error', onSyncError);
+    };
+    // Auth changes drive hydration; all setters and refs are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const pushAppNotification = (
     title: string,
     body: string,
@@ -1240,6 +1439,10 @@ export default function App() {
       statusLabel: meta?.statusLabel,
       isSample: meta?.isSample,
     };
+    const soundEventId = meta?.orderId
+      ? `order:${meta.orderId}:${title}:${body}`
+      : item.id;
+    if (!seenNotificationEventsRef.current(soundEventId)) return;
     setNotifications((prev) => [item, ...prev].slice(0, 50));
     pushToast(title, body, meta);
     dispatchOrderNotification({
@@ -1251,7 +1454,9 @@ export default function App() {
       statusLabel: meta?.statusLabel,
       soundEnabled: notificationSoundEnabled,
       vibrateEnabled: notificationVibrateEnabled,
-    }).catch(() => {});
+    }).catch((error) => {
+      console.error('Gagal mengirim notifikasi suara KamOjek.', error);
+    });
   };
 
   const handleOpenNotificationOrder = (n: AppNotification) => {
@@ -1288,7 +1493,7 @@ export default function App() {
     setNotificationPermission(next);
     if (next === 'granted') {
       if (notificationSoundEnabled) {
-        playNotificationChime().catch(() => {});
+        await playNotificationChime();
       }
       if (notificationVibrateEnabled) {
         triggerNotificationVibration().catch(() => {});
@@ -1311,8 +1516,8 @@ export default function App() {
   };
 
   const testNotifCounterRef = useRef(0);
-  const handleTestNotification = () => {
-    unlockNotificationAudio().catch(() => {});
+  const handleTestNotification = async () => {
+    await unlockNotificationAudio();
     const samples: Array<{
       title: string;
       body: string;
@@ -2606,7 +2811,7 @@ export default function App() {
     );
   };
 
-  // Design handlers (localStorage simulation)
+  // Design handlers persist through the authenticated app-state API.
   const activeDesignOrders = useMemo(
     () =>
       designOrders.filter(
@@ -4179,6 +4384,8 @@ export default function App() {
           reviews={driverReviews}
           customerRideOrders={orders}
           appCommissionPercent={appCommissionPercent}
+          notificationSoundEnabled={notificationSoundEnabled}
+          notificationVibrateEnabled={notificationVibrateEnabled}
           driverApplications={driverApplications}
           activeApplicationId={activeDriverApplicationId}
           theme={theme}
@@ -4485,8 +4692,16 @@ export default function App() {
             setNotificationSoundEnabled(next);
             if (next) {
               unlockNotificationAudio()
-                .then(() => playNotificationChime())
-                .catch(() => {});
+                .then((unlocked) => (unlocked ? playNotificationChime() : false))
+                .then((played) => {
+                  if (!played && !isNativeAndroid()) {
+                    pushToast(
+                      'Suara belum aktif',
+                      'Ketuk halaman sekali lagi agar browser mengizinkan suara notifikasi.'
+                    );
+                  }
+                })
+                .catch((error) => console.error('Gagal mengaktifkan suara notifikasi.', error));
               pushToast('Suara notifikasi aktif', 'Nada ding-dong KamOjek siap berbunyi saat ada order.');
             } else {
               pushToast('Suara notifikasi dimatikan');

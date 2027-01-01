@@ -396,10 +396,18 @@ export interface ApiReportSummary {
   paidPayments: number;
 }
 
-const RAW_BASE_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const RAW_BASE_URL = (
+  typeof import.meta.env === 'undefined' ? '' : import.meta.env.VITE_API_URL || ''
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 let probedSameOriginBackend: boolean | null = RAW_BASE_URL.length > 0 ? true : null;
 let pendingProbe: Promise<boolean> | null = null;
+let backendProbeFailedAt = 0;
+const BACKEND_PROBE_FAILURE_TTL_MS = 3000;
+const BACKEND_PROBE_ATTEMPTS = 3;
+const BACKEND_PROBE_TIMEOUT_MS = 15000;
 
 export function isBackendConfigured(): boolean {
   return RAW_BASE_URL.length > 0 || probedSameOriginBackend === true;
@@ -409,49 +417,96 @@ export function getApiBaseUrl(): string {
   return RAW_BASE_URL;
 }
 
-export async function detectBackendAvailable(): Promise<boolean> {
-  if (RAW_BASE_URL.length > 0) return true;
-  if (probedSameOriginBackend !== null) return probedSameOriginBackend;
+export async function detectBackendAvailable(options: { force?: boolean } = {}): Promise<boolean> {
+  if (probedSameOriginBackend === true && !options.force) return true;
+  if (
+    probedSameOriginBackend === false &&
+    !options.force &&
+    Date.now() - backendProbeFailedAt < BACKEND_PROBE_FAILURE_TTL_MS
+  ) {
+    return false;
+  }
   if (pendingProbe) return pendingProbe;
 
   pendingProbe = (async () => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 12000);
-    try {
-      const res = await fetch('/api/health', {
-        method: 'GET',
-        signal: controller.signal,
-      });
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (!res.ok || !ct.includes('application/json')) {
-        probedSameOriginBackend = false;
-        return false;
+    for (let attempt = 0; attempt < BACKEND_PROBE_ATTEMPTS; attempt += 1) {
+      const controller = new AbortController();
+      const timer = globalThis.setTimeout(() => controller.abort(), BACKEND_PROBE_TIMEOUT_MS);
+      try {
+        const res = await fetch(`${RAW_BASE_URL}/api/health`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const data = (await res.json().catch(() => null)) as Partial<ApiHealthResponse> | null;
+          if (data && (data.service === 'kamojek-api' || data.ok === true || data.status === 'ok')) {
+            probedSameOriginBackend = true;
+            backendProbeFailedAt = 0;
+            return true;
+          }
+        }
+      } catch {
+        // A failed attempt is retried below before reporting the backend as offline.
+      } finally {
+        globalThis.clearTimeout(timer);
       }
-      const data = (await res.json().catch(() => null)) as Partial<ApiHealthResponse> | null;
-      const ok = Boolean(data && (data.service === 'kamojek-api' || data.ok === true || data.status === 'ok'));
-      probedSameOriginBackend = ok;
-      return ok;
-    } catch {
-      probedSameOriginBackend = false;
-      return false;
-    } finally {
-      window.clearTimeout(timer);
-      pendingProbe = null;
+
+      if (attempt < BACKEND_PROBE_ATTEMPTS - 1) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 750 * 2 ** attempt));
+      }
     }
+
+    probedSameOriginBackend = false;
+    backendProbeFailedAt = Date.now();
+    return false;
   })();
 
-  return pendingProbe;
+  try {
+    return await pendingProbe;
+  } finally {
+    pendingProbe = null;
+  }
 }
 
 // Keep session token strictly in memory (never written to localStorage / sessionStorage)
 let inMemoryToken: string | null = null;
+const authTokenListeners = new Set<(token: string | null) => void>();
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
+  for (const listener of authTokenListeners) listener(token);
 }
 
 export function getAuthToken(): string | null {
   return inMemoryToken;
+}
+
+export function subscribeToAuthToken(listener: (token: string | null) => void): () => void {
+  authTokenListeners.add(listener);
+  return () => authTokenListeners.delete(listener);
+}
+
+export async function getAppState(): Promise<Record<string, unknown>> {
+  const response = await apiRequest<{ state: Record<string, unknown> }>('/api/app-state');
+  return response.state;
+}
+
+export async function migrateAppState(
+  entries: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const response = await apiRequest<{ state: Record<string, unknown> }>('/api/app-state/migrate', {
+    method: 'POST',
+    body: JSON.stringify({ entries }),
+  });
+  return response.state;
+}
+
+export async function setAppState(key: string, value: unknown): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/app-state/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ value }),
+  });
 }
 
 async function apiRequest<T>(
@@ -460,7 +515,7 @@ async function apiRequest<T>(
   timeoutMs = 7000
 ): Promise<T> {
   if (!isBackendConfigured()) {
-    const detected = await detectBackendAvailable();
+    const detected = await detectBackendAvailable({ force: true });
     if (!detected) {
       throw new Error('Backend server belum aktif pada host ini.');
     }

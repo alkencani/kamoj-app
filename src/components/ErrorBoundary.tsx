@@ -1,5 +1,6 @@
 import React from 'react';
 import { RotateCcw, ShieldAlert } from 'lucide-react';
+import { setAuthToken } from '../lib/api';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -23,31 +24,8 @@ export class ErrorBoundary extends React.Component<
   }
 
   handleRecoverToGuest = () => {
-    try {
-      const rawUser = localStorage.getItem('kamoj_v3_user');
-      const parsed = rawUser ? JSON.parse(rawUser) : {};
-      localStorage.setItem(
-        'kamoj_v3_user',
-        JSON.stringify({
-          ...(parsed && typeof parsed === 'object' ? parsed : {}),
-          name: '',
-          email: '',
-          phone: '',
-          rating: 5.0,
-          tripCount: 0,
-          hasPasskey: false,
-          onboardingDone: true,
-          loggedIn: false,
-        })
-      );
-    } catch {
-      try {
-        localStorage.removeItem('kamoj_v3_user');
-      } catch {
-        // Ignore storage errors
-      }
-    }
-    this.setState({ hasError: false });
+    setAuthToken(null);
+    window.location.reload();
   };
 
   render() {

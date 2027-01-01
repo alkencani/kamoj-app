@@ -80,7 +80,7 @@ export function DriverLoginGate({
     setErrorMsg('');
     setSuccessMsg('');
 
-    const hasBackend = backendReady || (await detectBackendAvailable());
+    const hasBackend = backendReady || (await detectBackendAvailable({ force: true }));
     if (!hasBackend) {
       setErrorMsg('Server backend belum terhubung. Login Driver/Kurir memerlukan akun yang sudah diverifikasi di backend.');
       return;
@@ -128,7 +128,7 @@ export function DriverLoginGate({
       return;
     }
 
-    const hasBackend = backendReady || (await detectBackendAvailable());
+    const hasBackend = backendReady || (await detectBackendAvailable({ force: true }));
     if (!hasBackend) {
       setErrorMsg('Server backend belum terhubung untuk memproses reset kata sandi.');
       return;
