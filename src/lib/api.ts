@@ -416,7 +416,7 @@ export async function detectBackendAvailable(): Promise<boolean> {
 
   pendingProbe = (async () => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 2500);
+    const timer = window.setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch('/api/health', {
         method: 'GET',
@@ -516,7 +516,7 @@ export function isStrongPasswordClient(password: string): string | null {
 
 export const kamojekApi = {
   checkHealth(): Promise<ApiHealthResponse> {
-    return apiRequest<ApiHealthResponse>('/api/health', { method: 'GET' }, 4000);
+    return apiRequest<ApiHealthResponse>('/api/health', { method: 'GET' }, 12000);
   },
 
   register(body: {
