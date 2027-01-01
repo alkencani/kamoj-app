@@ -29,6 +29,9 @@ COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/dist-server ./dist-server
 COPY --from=builder --chown=node:node /app/database ./database
 
+# Upload dokumen mitra + cache bahasa OCR ditulis saat runtime oleh user node
+RUN mkdir -p /app/.kamojek-uploads /app/.kamojek-data && chown -R node:node /app/.kamojek-uploads /app/.kamojek-data /app
+
 USER node
 
 # Railway dynamically assigns PORT; server listens on 0.0.0.0 and process.env.PORT

@@ -705,10 +705,15 @@ export const kamojekApi = {
       user: ApiUser;
       driverProfile: ApiDriverProfile;
       verificationStatus: 'menunggu' | 'disetujui' | 'ditolak';
-    }>('/api/driver/applications', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    }>(
+      '/api/driver/applications',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      // OCR 4 dokumen di server: jangan putus di timeout bawaan 7 detik.
+      120_000
+    );
   },
 
   getTariffs(region?: string) {
@@ -917,6 +922,13 @@ export const kamojekApi = {
   adminUsers(role?: ApiUserRole) {
     const q = role ? `?role=${encodeURIComponent(role)}` : '';
     return apiRequest<{ users: ApiUser[] }>(`/api/admin/users${q}`, { method: 'GET' });
+  },
+
+  recordSimulation(feature: 'order' | 'daftar' | 'dukungan' | 'rating', role: string, payload: Record<string, unknown>) {
+    return apiRequest<{ item: { id: string } }>('/api/simulation/records', {
+      method: 'POST',
+      body: JSON.stringify({ feature, role, payload }),
+    });
   },
 
   adminReviews() { return apiRequest<{ reviews: any[] }>('/api/admin/reviews', { method: 'GET' }); },

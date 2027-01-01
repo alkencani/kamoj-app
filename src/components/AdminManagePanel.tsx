@@ -16,7 +16,7 @@ const regionCode = (value:string) => ADMIN_REGION_OPTIONS.find(r=>r.label.toLowe
 const clone=(x:any)=>JSON.parse(JSON.stringify(x));
 const isBackendId=(id:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 export default function AdminManagePanel({tab,theme='dark'}:{tab:string;onBack?:()=>void;theme?:AppTheme}){
- const showTariff=tab==='tarif'; const showSim=tab==='simulasi'; const showCustomer=['pelanggan','penumpang'].includes(tab); const showOrder=tab==='order'; const showSummary=tab==='ringkasan'; const showRating=['rating','driver'].includes(tab);
+ const showTariff=tab==='tarif'; const showSim=tab==='simulasi'; const showCustomer=['pelanggan','penumpang'].includes(tab); const showOrder=tab==='order'; const showSummary=tab==='ringkasan'; const showRating=tab==='rating';
  const [data,setData]=useState<Data>(DEF); const [msg,setMsg]=useState(''); const hist=useRef<Data[]>([]);
  const [gr,setGr]=useState({driver:DEF.reviews[0].driver,stars:5,comment:''}); const [drivers,setDrivers]=useState<string[]>([]); const [tf,setTf]=useState({region:'jakarta',service:'Motor',base:6000,perKm:2800,min:10000});
  const [nf,setNf]=useState({region:'jakarta',service:'Motor',minPct:80,maxPct:130,step:1000,active:true});

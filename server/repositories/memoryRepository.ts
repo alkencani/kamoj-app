@@ -109,6 +109,8 @@ export class MemoryRepository implements DataRepository {
   private walletWithdrawals = new Map<string, WalletWithdrawalRecord>();
   private walletLedger: WalletLedgerRecord[] = [];
   private appState = new Map<string, unknown>();
+  private simulationItems: Array<Record<string, unknown>> = [];
+  private archivedEntities = new Set<string>();
   private persistFilePath: string | null;
 
   constructor(options?: { persistFilePath?: string }) {
@@ -385,6 +387,56 @@ export class MemoryRepository implements DataRepository {
   async setAppState(userId: string, key: string, value: unknown): Promise<void> {
     this.appState.set(`${userId}\u0000${key}`, JSON.parse(JSON.stringify(value)));
     this.flushToFile();
+  }
+
+  async listSimulation() {
+    return this.simulationItems.filter((i) => !i.archived_at);
+  }
+  async runSimulation(feature: string, role: string, payload: unknown) {
+    const item = {
+      id: 'sim-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+      feature,
+      role,
+      label: 'Simulasi',
+      payload: payload || {},
+      archived_at: null,
+      created_at: nowIso(),
+    };
+    this.simulationItems.unshift(item);
+    return item;
+  }
+  async resetSimulation() {
+    let count = 0;
+    for (const item of this.simulationItems) {
+      if (!item.archived_at) {
+        item.archived_at = nowIso();
+        count++;
+      }
+    }
+    return count;
+  }
+  async listArchived() {
+    return [...this.archivedEntities].map((key) => {
+      const [entity_type, ...rest] = key.split(':');
+      return { entity_type, entity_id: rest.join(':') };
+    });
+  }
+  async archiveEntities(entityType: string, ids: string[]) {
+    for (const id of ids) this.archivedEntities.add(`${entityType}:${id}`);
+    return ids.length;
+  }
+  async listReviews() {
+    return [...this.ratings.values()]
+      .filter((r) => !this.archivedEntities.has(`review:${r.id}`))
+      .map((r) => ({
+        id: r.id,
+        order_id: r.order_id,
+        rating: r.rating,
+        comment: r.comment,
+        created_at: r.created_at,
+        passenger_name: this.users.get(r.customer_id)?.full_name || null,
+        driver_name: r.driver_id ? this.users.get(r.driver_id)?.full_name || null : null,
+      }));
   }
 
   async ping(): Promise<boolean> {
@@ -705,18 +757,29 @@ export class MemoryRepository implements DataRepository {
     driverProfile: DriverProfileRecord;
   }> {
     const existing = await this.findUserByEmail(input.email);
-    if (existing) {
+    if (existing && existing.id !== input.userId) {
       throw Object.assign(new Error('Email sudah terdaftar.'), { code: '23505' });
     }
     const plateUpper = input.plateNumber.toUpperCase();
     for (const d of this.drivers.values()) {
-      if (d.plate_number.toUpperCase() === plateUpper) {
+      if (d.user_id !== input.userId && d.plate_number.toUpperCase() === plateUpper) {
         throw Object.assign(new Error('Nomor plat sudah terdaftar.'), { code: '23505' });
       }
     }
 
     const ts = nowIso();
-    const user: UserRecord = {
+    const user: UserRecord = existing
+      ? {
+          ...existing,
+          phone: input.phone,
+          full_name: input.fullName,
+          avatar_url: input.documents?.fotoDiri?.url ?? existing.avatar_url,
+          password_hash: input.passwordHash,
+          role: 'driver',
+          is_active: true,
+          updated_at: ts,
+        }
+      : {
       id: crypto.randomUUID(),
       email: input.email.toLowerCase(),
       phone: input.phone,

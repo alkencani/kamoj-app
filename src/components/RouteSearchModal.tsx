@@ -59,7 +59,7 @@ export function RouteSearchModal({
         try {
           const params = new URLSearchParams({
             format: 'jsonv2',
-            limit: '8',
+            limit: '20',
             countrycodes: 'id',
             'accept-language': 'id',
             q,
@@ -98,7 +98,7 @@ export function RouteSearchModal({
         }
 
         if (mapped.length === 0) {
-          const photonParams = new URLSearchParams({ q, limit: '8' });
+          const photonParams = new URLSearchParams({ q, limit: '20' });
           if (hasCityCenter) {
             photonParams.set('lat', String(pickup.lat));
             photonParams.set('lon', String(pickup.lng));
@@ -158,16 +158,22 @@ export function RouteSearchModal({
   }, [activeQuery, activeField, pickup.name, suggestedPlaces, hasCityCenter]);
 
   const displayList: Place[] = useMemo(() => {
-    if (tab === 'disimpan') return savedPlaces;
+    // Semua daftar urut terdekat dulu dari titik jemput (aturan bos),
+    // jarak tampil di tiap baris.
+    const nearestFirst = (list: Place[]) =>
+      hasCityCenter
+        ? [...list].sort((a, b) => haversineKm(pickup, a) - haversineKm(pickup, b))
+        : list;
+    if (tab === 'disimpan') return nearestFirst(savedPlaces);
     if (tab === 'hasil') {
       const seen = new Set(filteredLocal.map((p) => p.name.toLowerCase()));
-      return [
+      return nearestFirst([
         ...filteredLocal,
-        ...remoteResults.filter((r) => !seen.has(r.name.toLowerCase()))].sort((a, b) => haversineKm(pickup, a) - haversineKm(pickup, b)); const _rest = [
-      ]
+        ...remoteResults.filter((r) => !seen.has(r.name.toLowerCase())),
+      ]);
     }
-    return suggestedPlaces;
-  }, [tab, savedPlaces, filteredLocal, remoteResults, suggestedPlaces]);
+    return nearestFirst(suggestedPlaces);
+  }, [tab, savedPlaces, filteredLocal, remoteResults, suggestedPlaces, pickup, hasCityCenter]);
 
   const isSaved = (place: Place) => savedPlaces.some((s) => s.id === place.id);
 

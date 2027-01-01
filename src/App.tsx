@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_INDONESIA_TARIFFS,
+  INDONESIA_REGIONS,
   PARCEL_SIZES,
   VEHICLE_OPTIONS,
   calculateRecommendedFare,
@@ -1155,6 +1156,36 @@ export default function App() {
     }
   };
 
+  // Escape di web = tombol Back: tutup menu/modal teratas.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        sidebarOpen ||
+        secondaryPage ||
+        paymentModalOpen ||
+        cityPickerOpen ||
+        ratingTargetOrder ||
+        pendingRideQris ||
+        filterModalOpen ||
+        driverRegModalOpen
+      ) {
+        backActionRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    sidebarOpen,
+    secondaryPage,
+    paymentModalOpen,
+    cityPickerOpen,
+    ratingTargetOrder,
+    pendingRideQris,
+    filterModalOpen,
+    driverRegModalOpen,
+  ]);
+
   useEffect(() => {
     let mounted = true;
     let cleanup: () => void = () => {};
@@ -1867,6 +1898,7 @@ export default function App() {
         badge: badge ?? (drv.platinum ? 'Pengemudi Platinum' : undefined),
         price: priceOverride ?? offeredPrice,
         etaMin: idx + 1 + Math.floor(Math.random() * 3),
+        driverDistanceKm: Number(((idx + 1) * 0.6 + Math.random() * 0.4).toFixed(1)),
         avatarInitials: drv.initials,
         avatarColor: drv.color,
         expiresAt: Date.now() + durationMs,
@@ -2242,7 +2274,8 @@ export default function App() {
 
   const handleCreateOrder = (
     overrideCourier?: CourierDetails,
-    paymentOverride?: { method: PaymentMethod; status: PaymentStatus }
+    paymentOverride?: { method: PaymentMethod; status: PaymentStatus },
+    fixedOrderId?: string
   ) => {
     if (!destination) return;
     const fare =
@@ -2259,7 +2292,7 @@ export default function App() {
       return;
     }
 
-    const orderId = `KMO-${Date.now().toString().slice(-6)}`;
+    const orderId = fixedOrderId || `KMO-${Date.now().toString().slice(-6)}`;
     const newOrder: RideOrder = {
       id: orderId,
       createdAt: new Date().toISOString(),
@@ -2296,6 +2329,24 @@ export default function App() {
         isSample: true,
       }
     );
+
+    const recordSimulationOrder = () => {
+      // Order simulasi tetap masuk database admin (tab Simulasi) dengan
+      // kode/rute/layanan/tarif/status, terpisah dari data asli.
+      kamojekApi
+        .recordSimulation('order', 'penumpang', {
+          kode: orderId,
+          layanan: newOrder.vehicleName,
+          jemput: pickup.name,
+          tujuan: destination.name,
+          jarakKm: Number(newOrder.distanceKm.toFixed(1)),
+          tarif: fare,
+          pembayaran: chosenMethod,
+          status: newOrder.status,
+          wilayah: activeCityLabel,
+        })
+        .catch(() => {});
+    };
 
     // Real backend sync when backend is reachable and user has an active session token.
     // Falls back seamlessly to local simulation mode otherwise.
@@ -2336,7 +2387,10 @@ export default function App() {
                 ? {
                     ...o,
                     id: serverOrder.id,
-                    fareOffered: serverOrder.total_amount,
+                    // Tarif penawaran yang sudah diterima tidak ditimpa
+                    // hitungan server yang responsnya datang terlambat.
+                    fareOffered:
+                      o.status === 'mencari' ? serverOrder.total_amount : o.fareOffered,
                     distanceKm: serverOrder.distance_km || o.distanceKm,
                   }
                 : o
@@ -2349,11 +2403,13 @@ export default function App() {
         .catch(() => {
           // Preview stays functional in local simulation mode if backend is unreachable
           pushToast('Mode simulasi aktif', 'Backend tidak terjangkau; order dilanjutkan lokal.');
+          recordSimulationOrder();
           startDriverBidSimulation(selectedVehicle, fare, orderId);
         });
       return;
     }
 
+    recordSimulationOrder();
     startDriverBidSimulation(selectedVehicle, fare, orderId);
   };
 
@@ -2622,13 +2678,27 @@ export default function App() {
   };
 
   const handleStartIntercity = (r: { from: string; to: string; distanceKm: number; estPrice: number }) => {
-    const destLandmark =
-      (activeRegion?.suggestedPlaces || []).find((l) =>
-        l.name.toLowerCase().includes(r.to.toLowerCase().split(' ')[0])
-      ) || null;
-    if (destLandmark) {
+    const cityPlace = (cityName: string) => {
+      const region = INDONESIA_REGIONS.find(
+        (reg) => reg.name.toLowerCase() === cityName.toLowerCase()
+      );
+      return region
+        ? {
+            id: `antarkota-${region.id}`,
+            name: region.name,
+            address: region.province,
+            lat: region.center.lat,
+            lng: region.center.lng,
+            category: 'Kota',
+          }
+        : null;
+    };
+    const originPlace = cityPlace(r.from);
+    const destPlace = cityPlace(r.to);
+    if (destPlace) {
       setSelectedVehicle('mobil');
-      setDestination(destLandmark);
+      if (originPlace) setPickup(originPlace);
+      setDestination(destPlace);
       setCustomFare(r.estPrice);
       setStage('fare_offer');
       return;
@@ -3627,11 +3697,29 @@ export default function App() {
             </button>
           </div>
 
-          <CourierPromoBanner onClick={() => setStage('courier_details')} />
+          <CourierPromoBanner
+            onClick={() => {
+              if (!destination) {
+                pushToast('Pilih tujuan dulu', 'Tujuan pengiriman wajib dipilih sebelum isi detail.');
+                setRouteFocusField('destination');
+                setStage('route_search');
+                return;
+              }
+              setStage('courier_details');
+            }}
+          />
 
           <button
             type="button"
-            onClick={() => setStage('courier_details')}
+            onClick={() => {
+              if (!destination) {
+                pushToast('Pilih tujuan dulu', 'Tujuan pengiriman wajib dipilih sebelum isi detail.');
+                setRouteFocusField('destination');
+                setStage('route_search');
+                return;
+              }
+              setStage('courier_details');
+            }}
             className="w-full min-h-[54px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-[16px] shadow-[0_8px_24px_rgba(229,30,43,0.3)] transition-colors active:scale-[0.99]"
           >
             Masukkan detail
@@ -3943,7 +4031,7 @@ export default function App() {
               </a>
             )}
             <a
-              href="tel:081234567890"
+              href="tel:+628134595671"
               className="min-h-[48px] rounded-2xl bg-[#2A2A2A] hover:bg-[#353535] border border-white/15 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
             >
               <PhoneCall className="w-4 h-4 text-[#E51E2B]" />
@@ -4667,6 +4755,11 @@ export default function App() {
             setSavedPlaces((prev) => prev.filter((p) => p.id !== id))
           }
           onPickSavedPlace={(place) => handleSelectDestination(place)}
+          onAddSavedPlace={() => {
+            setSecondaryPage(null);
+            setRouteFocusField('destination');
+            setStage('route_search');
+          }}
           onMarkNotificationsRead={() =>
             setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
           }
@@ -4846,7 +4939,7 @@ export default function App() {
           const pending = pendingRideQris;
           setPendingRideQris(null);
           if (pending) {
-            handleCreateOrder(pending.courier, { method: 'qris', status: 'paid_simulasi' });
+            handleCreateOrder(pending.courier, { method: 'qris', status: 'paid_simulasi' }, pending.refCode);
           }
         }}
         onSwitchToCash={() => {
@@ -4854,7 +4947,7 @@ export default function App() {
           setPendingRideQris(null);
           setPaymentMethod('tunai');
           if (pending) {
-            handleCreateOrder(pending.courier, { method: 'tunai', status: 'unpaid' });
+            handleCreateOrder(pending.courier, { method: 'tunai', status: 'unpaid' }, pending.refCode);
           }
         }}
         onCancel={() => setPendingRideQris(null)}

@@ -609,19 +609,45 @@ export class PostgresRepository implements DataRepository {
     try {
       await client.query('BEGIN');
 
-      const userRes = await client.query(
-        `INSERT INTO users (email, phone, full_name, avatar_url, password_hash, role)
-         VALUES (LOWER($1), $2, $3, $4, $5, 'driver')
-         RETURNING *`,
-        [
-          input.email,
-          input.phone,
-          input.fullName,
-          input.documents?.fotoDiri?.url ?? null,
-          input.passwordHash,
-        ]
-      );
-      const user = userRes.rows[0] as UserRecord;
+      // Pelanggan yang sedang login dan daftar mitra dengan email yang sama
+      // memakai ulang akunnya (dulu INSERT kedua -> tabrakan UNIQUE email).
+      const userRes = input.userId
+        ? await client.query(
+            `UPDATE users
+             SET phone = $2, full_name = $3,
+                 avatar_url = COALESCE($4, avatar_url),
+                 password_hash = $5, role = 'driver', is_active = TRUE
+             WHERE id = $1 AND LOWER(email) = LOWER($6)
+             RETURNING *`,
+            [
+              input.userId,
+              input.phone,
+              input.fullName,
+              input.documents?.fotoDiri?.url ?? null,
+              input.passwordHash,
+              input.email,
+            ]
+          )
+        : { rows: [] as UserRecord[] };
+      const inserted =
+        userRes.rows.length > 0
+          ? userRes
+          : await client.query(
+              `INSERT INTO users (email, phone, full_name, avatar_url, password_hash, role)
+               VALUES (LOWER($1), $2, $3, $4, $5, 'driver')
+               RETURNING *`,
+              [
+                input.email,
+                input.phone,
+                input.fullName,
+                input.documents?.fotoDiri?.url ?? null,
+                input.passwordHash,
+              ]
+            );
+      const user = inserted.rows[0] as UserRecord;
+      // Daftar ulang sesudah ditolak: profil lama diganti data terbaru,
+      // bukan INSERT kedua yang tabrakan primary key driver_profiles.
+      await client.query(`DELETE FROM driver_profiles WHERE user_id = $1`, [user.id]);
 
       const dpRes = await client.query(
         `INSERT INTO driver_profiles (user_id, vehicle_type, vehicle_model, plate_number, city, status, verified_by_admin)

@@ -1,4 +1,7 @@
-import { verifyDriverDocuments } from './verifyDocuments';
+import {
+  verifyDriverDocuments,
+  type DriverDocumentVerification,
+} from './verifyDocuments';
 import crypto from 'crypto';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
@@ -120,6 +123,11 @@ export interface CreateAppOptions {
   databaseConfigured?: boolean;
   staticDir?: string;
   hub?: OrderEventHub;
+  /** Hanya untuk tes: produksi selalu memakai OCR asli. */
+  verifyDocuments?: (
+    data: Parameters<typeof verifyDriverDocuments>[0],
+    uploadDir?: string
+  ) => Promise<DriverDocumentVerification>;
 }
 
 const STATIC_ASSET_EXT_RE = /\.(?:js|mjs|cjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|map|json|webmanifest|txt|xml)$/i;
@@ -149,6 +157,7 @@ export function createApp({
   databaseConfigured,
   staticDir,
   hub: injectedHub,
+  verifyDocuments: injectedVerifyDocuments,
 }: CreateAppOptions) {
   const app = express();
   const hub = injectedHub || new OrderEventHub();
@@ -963,8 +972,22 @@ export function createApp({
         }
       }
 
-      const verification = await verifyDriverDocuments(data);
-      if (verification.ok === false) { res.status(422).json({ error: 'Verifikasi dokumen otomatis gagal: ' + verification.reasons.join('; '), verification }); return; }
+      const verification = await (injectedVerifyDocuments || verifyDriverDocuments)(data, storageConfig.uploadDir);
+      if (verification.reasons.length > 0) {
+        res.status(422).json({
+          error: 'Verifikasi dokumen otomatis gagal: ' + verification.reasons.join('; '),
+          verification,
+        });
+        return;
+      }
+      if (verification.engineError) {
+        // Mesin OCR gagal (bukan dokumen salah): aplikasi tetap masuk
+        // berstatus menunggu agar admin memeriksa dokumen aslinya.
+        logError('OCR dokumen mitra gagal, aplikasi diteruskan ke admin', {
+          email: data.email,
+          serviceType: data.serviceType,
+        });
+      }
       const existingUser = await repo.findUserByEmail(data.email);
       if (existingUser && existingUser.id !== optionalAuth?.sub) {
         res.status(409).json({
@@ -2333,6 +2356,36 @@ app.post('/api/admin/config', authMiddleware, requireRole('admin'), asyncHandler
 app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const reviews = await (repo as any).listReviews ? await (repo as any).listReviews() : []; res.json({ reviews }); }));
   app.get('/api/admin/archived', authMiddleware, requireRole('admin'), asyncHandler(async (_req, res) => { const archived = await (repo as any).listArchived ? await (repo as any).listArchived() : []; res.json({ archived }); }));
   app.post('/api/admin/archive', authMiddleware, requireRole('admin'), asyncHandler(async (req, res) => { const entityType = String(req.body?.entityType || ''); const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [String(req.body?.id || '')].filter(Boolean); if (entityType === '' || ids.length === 0) { res.status(400).json({ error: 'entityType dan id wajib diisi.' }); return; } const archived = await (repo as any).archiveEntities(entityType, ids); res.json({ ok: true, archived, softDelete: true }); }));
+  // Hasil simulasi dari web resmi masuk database berlabel Simulasi
+  // (tab Simulasi admin), terpisah dari data asli. Bukan order asli.
+  app.post(
+    '/api/simulation/records',
+    authRateLimit,
+    asyncHandler(async (req, res) => {
+      const feature = String(req.body?.feature || '');
+      const role = String(req.body?.role || 'penumpang');
+      const payload = req.body?.payload;
+      if (!['order', 'daftar', 'dukungan', 'rating'].includes(feature)) {
+        res.status(400).json({ error: 'Jenis simulasi tidak dikenal.' });
+        return;
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        res.status(400).json({ error: 'Data simulasi wajib berupa objek.' });
+        return;
+      }
+      if (JSON.stringify(payload).length > 4000) {
+        res.status(400).json({ error: 'Data simulasi terlalu besar.' });
+        return;
+      }
+      const item = await (repo as any).runSimulation(
+        feature,
+        ['penumpang', 'driver', 'kurir', 'admin'].includes(role) ? role : 'penumpang',
+        payload
+      );
+      res.status(201).json({ item });
+    })
+  );
+
   app.get('/api/admin/simulation', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const items=await (repo as any).listSimulation(); res.json({items}); }));  app.post('/api/admin/simulation/run', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const item=await (repo as any).runSimulation(String(req.body?.feature||'simulasi'),String(req.body?.role||'admin'),req.body?.payload||{}); res.json({item}); }));  app.post('/api/admin/simulation/reset', authMiddleware, requireRole('admin'), asyncHandler(async (_req,res)=>{ const archived=await (repo as any).resetSimulation(); res.json({ok:true,archived,softDelete:true}); }));  app.patch('/api/admin/reviews/:id', authMiddleware, requireRole('admin'), asyncHandler(async (req,res)=>{ const rating=Math.min(5,Math.max(1,Number(req.body?.rating)||5)); const review=await (repo as any).updateReview(String(req.params.id),rating,String(req.body?.comment||''),String((req as any).user?.id||'admin')); if(review===null){res.status(404).json({error:'Ulasan tidak ditemukan.'});return;} res.json({review}); }));  app.patch(
     '/api/admin/users/:userId',
     authMiddleware,
@@ -3711,7 +3764,7 @@ app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler
         return;
       }
       if (err.code === '23505') {
-        res.status(409).json({ error: 'Data sudah terdaftar.' });
+        res.status(409).json({ error: 'Email atau nomor plat sudah terdaftar. Gunakan data lain atau masuk dengan akun yang sudah ada.' });
         return;
       }
       if (

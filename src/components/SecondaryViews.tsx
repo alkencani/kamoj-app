@@ -48,6 +48,7 @@ import { formatDistance, formatPhoneDisplay, formatRupiah, formatShortDate } fro
 import { AudioReadinessState, NotificationPermissionState, isVibrationSupported } from '../lib/notifications';
 import { isNativeBiometricPlatform } from '../utils/biometric';
 import { KAMOJ_SOCIAL_LINKS, ServiceLineIcon, SocialLinksRow, WhatsAppBrandIcon } from './Icons';
+import { kamojekApi } from '../lib/api';
 
 interface SecondaryViewsProps {
   page: SidebarPage;
@@ -64,6 +65,7 @@ interface SecondaryViewsProps {
   onClose: () => void;
   onRemoveSavedPlace: (id: string) => void;
   onPickSavedPlace: (place: Place) => void;
+  onAddSavedPlace?: () => void;
   onMarkNotificationsRead: () => void;
   onMarkSingleNotificationRead: (id: string) => void;
   onDeleteNotification: (id: string) => void;
@@ -117,6 +119,7 @@ export function SecondaryViews({
   onClose,
   onRemoveSavedPlace,
   onPickSavedPlace,
+  onAddSavedPlace,
   onMarkNotificationsRead,
   onMarkSingleNotificationRead,
   onDeleteNotification,
@@ -150,6 +153,7 @@ export function SecondaryViews({
   const [editEmail, setEditEmail] = useState(user.email);
   const [supportMsg, setSupportMsg] = useState('');
   const [cargoNote, setCargoNote] = useState('');
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
   // Editable regional tariff state
   const [editingRegionKey, setEditingRegionKey] = useState<string>(
@@ -275,7 +279,10 @@ export function SecondaryViews({
                     return (
                       <article
                         key={order.id}
-                        className="rounded-2xl bg-[#242424] p-4 border border-white/12 space-y-2"
+                        onClick={() =>
+                          setExpandedOrderId((prev) => (prev === order.id ? null : order.id))
+                        }
+                        className="rounded-2xl bg-[#242424] p-4 border border-white/12 space-y-2 cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="inline-flex items-center gap-1.5 text-white/80 tabular-nums">
@@ -358,6 +365,32 @@ export function SecondaryViews({
                             </button>
                           )
                         )}
+                        {expandedOrderId === order.id && (
+                          <div className="rounded-xl bg-[#1C1C1C] border border-white/[0.06] p-3 text-xs text-white/80 space-y-1">
+                            <div>Kode order: <b className="text-white">{order.id}</b></div>
+                            <div>Jemput: {order.pickup.name} — {order.pickup.address}</div>
+                            <div>Tujuan: {order.destination.name} — {order.destination.address}</div>
+                            <div>
+                              {formatDistance(order.distanceKm)} · {order.durationMin} mnt ·{' '}
+                              {order.paymentMethod.toUpperCase()}
+                              {order.paymentStatus === 'paid_simulasi' ? ' (Lunas Simulasi)' : ''}
+                            </div>
+                            {order.driverName && (
+                              <div>
+                                Driver: {order.driverName}
+                                {order.driverVehicle ? ` · ${order.driverVehicle}` : ''}
+                                {order.driverPlate ? ` · ${order.driverPlate}` : ''}
+                              </div>
+                            )}
+                            {order.courier?.comment && <div>Isi paket: {order.courier.comment}</div>}
+                            {order.courier?.jastipItemNote && (
+                              <div>Daftar jastip: {order.courier.jastipItemNote}</div>
+                            )}
+                            <div className="font-extrabold text-white">
+                              Tarif: {formatRupiah(order.fareOffered)}
+                            </div>
+                          </div>
+                        )}
                         {order.cancelReason && (
                           <div className="text-xs text-red-300/80">
                             Alasan batal: {order.cancelReason}
@@ -381,6 +414,15 @@ export function SecondaryViews({
                   <p className="text-xs text-white/45 mt-1">
                     Ketuk ikon bookmark saat mencari tujuan di kota mana pun di Indonesia untuk menyimpannya di sini.
                   </p>
+                  {onAddSavedPlace && (
+                    <button
+                      type="button"
+                      onClick={onAddSavedPlace}
+                      className="mt-4 min-h-[48px] px-6 rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white text-sm font-extrabold transition-colors"
+                    >
+                      Tambah alamat
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -661,7 +703,7 @@ export function SecondaryViews({
                   />
                 </div>
                 <div className="px-4 py-3 rounded-2xl bg-[#1E1E1E] border border-white/[0.06]">
-                  <div className="text-xs text-white/45 mb-0.5">Nomor WhatsApp terdaftar</div>
+                  <div className="text-xs text-white/45 mb-0.5">Nomor WhatsApp Anda (terdaftar)</div>
                   <div className="text-sm font-semibold text-white/80 tabular-nums">
                     {formatPhoneDisplay(user.phone)}
                   </div>
@@ -859,9 +901,21 @@ export function SecondaryViews({
               <button
                 type="button"
                 onClick={() => {
-                  if (!supportMsg.trim()) return;
+                  if (!supportMsg.trim()) {
+                    onTriggerToast('Tulis pesan dukungan dulu');
+                    return;
+                  }
+                  const pesan = supportMsg.trim().slice(0, 1000);
+                  kamojekApi
+                    .recordSimulation('dukungan', 'penumpang', {
+                      jenis: 'dukungan',
+                      pesan,
+                      nama: user.name || '',
+                      wilayah: activeCityLabel,
+                    })
+                    .then(() => onTriggerToast('Pesan dukungan terkirim ke admin'))
+                    .catch(() => onTriggerToast('Gagal mengirim pesan, coba lagi'));
                   setSupportMsg('');
-                  onTriggerToast('Pesan dukungan tercatat (demo lokal)');
                 }}
                 className="w-full min-h-[52px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-sm transition-colors"
               >
@@ -1022,8 +1076,23 @@ export function SecondaryViews({
               <button
                 type="button"
                 onClick={() => {
+                  if (!cargoNote.trim()) {
+                    onTriggerToast('Isi jenis barang & perkiraan berat dulu');
+                    return;
+                  }
+                  kamojekApi
+                    .recordSimulation('dukungan', 'penumpang', {
+                      jenis: 'kargo',
+                      catatan: cargoNote.trim().slice(0, 500),
+                      wilayah: activeCityLabel,
+                    })
+                    .then(() =>
+                      onTriggerToast('Permintaan kargo tercatat, admin akan menindaklanjuti')
+                    )
+                    .catch(() =>
+                      onTriggerToast('Gagal mencatat permintaan kargo, coba lagi')
+                    );
                   setCargoNote('');
-                  onTriggerToast('Permintaan kargo tersimpan (demo lokal)');
                 }}
                 className="w-full min-h-[52px] rounded-2xl bg-[#E51E2B] hover:bg-[#C81823] text-white font-extrabold text-sm transition-colors"
               >

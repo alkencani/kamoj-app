@@ -126,14 +126,14 @@ export function DriverRegistrationModal({
   );
 
   const [fullName, setFullName] = useState(
-    existingApp?.fullName || userDefaults.name || ''
+    existingApp?.fullName || ''
   );
   const [nik, setNik] = useState(existingApp?.nik || '');
   const [phone, setPhone] = useState(
-    existingApp?.phone || userDefaults.phone || ''
+    existingApp?.phone || ''
   );
   const [email, setEmail] = useState(
-    existingApp?.email || userDefaults.email || ''
+    existingApp?.email || ''
   );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -152,7 +152,7 @@ export function DriverRegistrationModal({
     existingApp?.vehicleModel || ''
   );
   const [vehicleYear, setVehicleYear] = useState(
-    existingApp?.vehicleYear || '2023'
+    existingApp?.vehicleYear || ''
   );
   const [vehicleColor, setVehicleColor] = useState(
     existingApp?.vehicleColor || ''
@@ -193,9 +193,16 @@ export function DriverRegistrationModal({
       setPlateNumber(existingApp.plateNumber);
       setDocuments(existingApp.documents);
     } else {
-      setFullName(userDefaults.name || '');
-      setEmail(userDefaults.email || '');
-      setPhone(userDefaults.phone || '');
+      setFullName('');
+      setNik('');
+      setEmail('');
+      setPhone('');
+      setAddress('');
+      setVehicleModel('');
+      setVehicleYear('');
+      setVehicleColor('');
+      setPlateNumber('');
+      setDocuments(emptyDocuments());
       setCity(activeCityLabel || 'Jakarta');
     }
     setPassword('');

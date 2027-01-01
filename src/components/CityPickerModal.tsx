@@ -76,6 +76,14 @@ export function CityPickerModal({
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  // Jangan tampilkan kota yang sama dua kali (preset + hasil pencarian).
+  const presetNames = new Set(INDONESIA_REGIONS.map((r) => r.name.toLowerCase()));
+  const uniqueRemoteCities = remoteCities.filter(
+    (c, i, arr) =>
+      !presetNames.has(c.name.toLowerCase()) &&
+      arr.findIndex((x) => x.name.toLowerCase() === c.name.toLowerCase()) === i
+  );
+
   const qLower = query.trim().toLowerCase();
   const filteredPresets = qLower
     ? INDONESIA_REGIONS.filter(
@@ -184,13 +192,13 @@ export function CityPickerModal({
           )}
 
           {/* Remote Nominatim city matches */}
-          {remoteCities.length > 0 && (
+          {uniqueRemoteCities.length > 0 && (
             <div>
               <div className="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-white/45">
                 Hasil pencarian Indonesia
               </div>
               <div className="space-y-1">
-                {remoteCities.map((c) => (
+                {uniqueRemoteCities.map((c) => (
                   <button
                     key={c.id}
                     type="button"

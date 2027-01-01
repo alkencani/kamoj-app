@@ -112,6 +112,8 @@ export interface DriverOffer {
   badge?: 'Tarif Anda' | 'Pengemudi Platinum';
   price: number;
   etaMin: number;
+  /** Jarak driver ke titik jemput (km), bukan jarak perjalanan. */
+  driverDistanceKm?: number;
   avatarInitials: string;
   avatarColor: string;
   expiresAt: number;

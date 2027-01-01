@@ -61,7 +61,13 @@ export function saveStorage<T>(key: string, value: T): void {
 export function formatShortTime(iso: string): string {
   try {
     const d = new Date(iso);
-    return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return (
+      d.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta',
+      }) + ' WIB'
+    );
   } catch {
     return '--:--';
   }
@@ -70,12 +76,15 @@ export function formatShortTime(iso: string): string {
 export function formatShortDate(iso: string): string {
   try {
     const d = new Date(iso);
-    return d.toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return (
+      d.toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta',
+      }) + ' WIB'
+    );
   } catch {
     return iso;
   }

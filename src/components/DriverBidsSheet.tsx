@@ -78,7 +78,10 @@ export function DriverBidsSheet({
     return () => window.clearInterval(id);
   }, []);
 
-  const visibleOffers = offers.filter((o) => o.status === 'active' && o.expiresAt > now);
+  // Terdekat dulu: urut ETA/jarak driver ke titik jemput.
+  const visibleOffers = offers
+    .filter((o) => o.status === 'active' && o.expiresAt > now)
+    .sort((a, b) => a.etaMin - b.etaMin || (a.driverDistanceKm || 99) - (b.driverDistanceKm || 99));
   const visibleCount = visibleOffers.length;
   const alertCaps = getOfferAlertWebLimitations();
   const effectiveAudioStatus = audioStatus ?? alertCaps.audioStatus;
@@ -281,9 +284,9 @@ export function DriverBidsSheet({
                         {offer.etaMin} mnt
                       </span>
                     </div>
-                    {typeof distanceKm === 'number' && distanceKm > 0 && (
+                    {typeof offer.driverDistanceKm === 'number' && offer.driverDistanceKm > 0 && (
                       <span className="text-xs font-semibold text-white/80 tabular-nums shrink-0">
-                        {formatDistance(distanceKm)}
+                        {formatDistance(offer.driverDistanceKm)} dari jemput
                       </span>
                     )}
                   </div>
