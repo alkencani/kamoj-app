@@ -1,3 +1,4 @@
+import AdminManagePanel from './AdminManagePanel';
 import React, { useMemo, useState } from 'react';
 import {
   LayoutDashboard,
@@ -239,6 +240,7 @@ const ADMIN_TABS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'laporan', label: 'Laporan & CSV', icon: <FileBarChart2 className="w-4 h-4" /> },
   { id: 'admin_team', label: 'Tim Admin', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'aktivitas', label: 'Audit Log', icon: <History className="w-4 h-4" /> },
+  { id: 'simulasi', label: 'Simulasi', icon: <Clock className="w-4 h-4" /> },
 ];
 
 function mapRideStatus(status: RideOrder['status']): AdminUnifiedOrderStatus {
@@ -1213,11 +1215,11 @@ export function AdminDashboard({
           <div className="px-5 py-4 border-b border-white/[0.07] shrink-0">
             <KamOjekLogo size="sm" />
             <div className="text-[11px] font-medium text-white/50 mt-2">
-              Dashboard KamOjek
+              Dashboard Admin
             </div>
           </div>
 
-          <nav className="p-3 space-y-1 overflow-y-auto flex-1" aria-label="Menu Admin">
+          <nav className="p-3 space-y-1 overflow-y-auto flex-1 min-h-0 pb-24" aria-label="Menu Admin">
             {ADMIN_TABS.map((t) => {
               const active = tab === t.id;
               return (
@@ -1437,6 +1439,7 @@ export function AdminDashboard({
 
         {/* SCROLLABLE BODY */}
         <main className="overflow-y-auto overflow-x-auto max-h-screen flex-1 overflow-y-auto p-4 lg:p-6">
+<AdminManagePanel tab={tab} onBack={() => setTab('driver')} />
           <div className="max-w-6xl mx-auto space-y-5">
             {/* GLOBAL BACKEND STATUS BANNER */}
             <div className="rounded-2xl bg-[#1A1A1A] border border-emerald-500/25 p-3.5 flex items-start gap-2.5 text-xs text-white/75 leading-relaxed">
@@ -3695,7 +3698,7 @@ export function AdminDashboard({
                 {/* Read-only summary for Desain / Jasa / Ebook / Video */}
                 <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-5 space-y-3">
                   <h3 className="text-sm font-extrabold text-white">
-                    Ringkasan harga Desain, Jasa, Ebook &amp; Video (contoh)
+                    
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                     <button
