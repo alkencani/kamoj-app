@@ -802,7 +802,14 @@ test('Standalone Web Admin RBAC, all admin endpoints, audit logs, suspend driver
     // 2. Admin Overview, Users, Drivers, Applications, Orders, Payments
     assert.equal((await api('/api/admin/overview', { token: adminToken })).status, 200);
     assert.equal((await api('/api/admin/users?role=customer', { token: adminToken })).status, 200);
-    assert.equal((await api('/api/admin/drivers', { token: adminToken })).status, 200);
+    const listedDrivers = await api('/api/admin/drivers', { token: adminToken });
+    assert.equal(listedDrivers.status, 200);
+    assert.ok(
+      listedDrivers.json.drivers.some(
+        (driver: { full_name: string; verified_by_admin: boolean }) =>
+          driver.full_name === 'Driver Admin Test' && !driver.verified_by_admin
+      )
+    );
     assert.equal((await api('/api/admin/driver-applications', { token: adminToken })).status, 200);
 
     // Suspend driver -> forces offline & blocks login

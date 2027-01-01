@@ -2598,9 +2598,7 @@ app.get('/api/admin/reviews', authMiddleware, requireRole('admin'), asyncHandler
         req.query.status === 'sibuk'
           ? req.query.status
           : undefined;
-      const drivers = (await repo.listDrivers({ city, status })).filter(
-        (driver) => driver.verified_by_admin
-      );
+      const drivers = await repo.listDrivers({ city, status });
       res.json({ drivers });
     })
   );

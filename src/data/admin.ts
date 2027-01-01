@@ -19,6 +19,17 @@ export const DRIVER_RATING_TAGS = ['Ramah', 'Cepat', 'Aman', 'Bersih'] as const;
 
 export const DEFAULT_APP_COMMISSION_PERCENT = 15;
 
+export const ADMIN_REGION_OPTIONS = [
+  { code: 'jakarta', name: 'Jakarta', label: 'Jakarta (jakarta)' },
+  { code: 'bandung', name: 'Bandung', label: 'Bandung (bandung)' },
+] as const;
+
+export function formatAdminRegion(regionName: string, regionCode: string): string {
+  const code = regionCode.trim().toLowerCase();
+  const knownRegion = ADMIN_REGION_OPTIONS.find((region) => region.code === code);
+  return knownRegion?.label || `${regionName} (${code})`;
+}
+
 export function calculateDriverCommission(grossFare: number, commissionPercent: number) {
   const safeGross = Math.max(0, Math.round(grossFare));
   const clampedPct = Math.min(50, Math.max(0, Number.isFinite(commissionPercent) ? commissionPercent : 15));
@@ -69,12 +80,6 @@ export const ADMIN_SERVICE_LABELS: Record<AdminOrderService, string> = {
   motor: 'Motor',
   mobil: 'Mobil',
   kurir: 'Kurir',
-  food: 'Food',
-  jual_desain: 'Jual Desain',
-  jasa_desain: 'Jasa Desain',
-  jual_ebook: 'Jual Ebook',
-  jual_video: 'Jual Video',
-  jasa_video: 'Jasa Video',
 };
 
 export const ADMIN_ORDER_STATUS_META: Record<
@@ -173,33 +178,6 @@ export const DEFAULT_ADMIN_SEED_ORDERS: AdminSeedOrder[] = [
     notes: 'Contoh pembatalan penerima tidak di tempat.',
     isSample: true,
   },
-  {
-    id: 'KMF-518220',
-    createdAt: hoursAgo(0.6),
-    service: 'food',
-    customerName: 'Yusuf Maulana',
-    city: 'Denpasar',
-    routeOrItem: 'Warung Nusantara · 2× Nasi Ayam Merah',
-    driverName: 'Made Wirawan',
-    amount: 61000,
-    paymentMethod: 'QRIS',
-    status: 'baru',
-    notes: 'Contoh order Food — sambal dipisah.',
-    isSample: true,
-  },
-  {
-    id: 'KMF-518185',
-    createdAt: hoursAgo(3.2),
-    service: 'food',
-    customerName: 'Clara Anggraini',
-    city: 'Bandung',
-    routeOrItem: 'Kopi Sudut Kota · 2× Es Kopi Susu',
-    driverName: 'Deni Kurniawan',
-    amount: 46000,
-    paymentMethod: 'TUNAI',
-    status: 'selesai',
-    isSample: true,
-  },
 ];
 
 export const DEFAULT_ADMIN_DRIVERS: AdminDriver[] = [
@@ -279,7 +257,7 @@ export const DEFAULT_ADMIN_DRIVERS: AdminDriver[] = [
     id: 'drv-07',
     name: 'Made Wirawan',
     email: 'made.wirawan@driver.kamojek.id',
-    vehicle: 'Yamaha Aerox (Food/Motor)',
+    vehicle: 'Yamaha Aerox (Motor)',
     plate: 'DK 5520 KMO',
     rating: 4.96,
     city: 'Denpasar',
@@ -309,46 +287,6 @@ export const DEFAULT_ADMIN_PROMOS: AdminPromo[] = [
     discountPercent: 15,
     services: ['motor', 'mobil'],
     validUntil: '2027-01-31',
-    active: true,
-    isSample: true,
-  },
-  {
-    id: 'prm-02',
-    code: 'FOODSERU',
-    title: 'Diskon Pesan Makan Lokal',
-    discountPercent: 20,
-    services: ['food'],
-    validUntil: '2027-02-15',
-    active: true,
-    isSample: true,
-  },
-  {
-    id: 'prm-03',
-    code: 'DESAIN15',
-    title: 'Potongan Katalog Desain & Jasa',
-    discountPercent: 15,
-    services: ['jual_desain', 'jasa_desain'],
-    validUntil: '2027-03-01',
-    active: true,
-    isSample: true,
-  },
-  {
-    id: 'prm-04',
-    code: 'EBOOK20',
-    title: 'Promo Akhir Pekan Ebook',
-    discountPercent: 20,
-    services: ['jual_ebook'],
-    validUntil: '2027-01-20',
-    active: false,
-    isSample: true,
-  },
-  {
-    id: 'prm-05',
-    code: 'VIDEO30',
-    title: 'Diskon Template & Jasa Video',
-    discountPercent: 30,
-    services: ['jual_video', 'jasa_video'],
-    validUntil: '2027-03-31',
     active: true,
     isSample: true,
   },
@@ -617,7 +555,7 @@ export const DEFAULT_SAMPLE_CUSTOMERS: AdminSampleCustomer[] = [
     phone: '081200010101',
     city: 'Jakarta',
     joinedAt: hoursAgo(420),
-    notes: 'Pelanggan reguler Motor & Jual Desain (data contoh)',
+    notes: 'Pelanggan reguler Motor (data contoh)',
     isSample: true,
   },
   {
@@ -627,7 +565,7 @@ export const DEFAULT_SAMPLE_CUSTOMERS: AdminSampleCustomer[] = [
     phone: '081300020202',
     city: 'Bandung',
     joinedAt: hoursAgo(280),
-    notes: 'Sering pesan Food & Ebook Desain (data contoh)',
+    notes: 'Sering pesan Motor dan Mobil (data contoh)',
     isSample: true,
   },
   {
@@ -637,7 +575,7 @@ export const DEFAULT_SAMPLE_CUSTOMERS: AdminSampleCustomer[] = [
     phone: '081500030303',
     city: 'Surabaya',
     joinedAt: hoursAgo(190),
-    notes: 'Pengguna layanan Kurir Express & Video Promo (data contoh)',
+    notes: 'Pengguna layanan Kurir (data contoh)',
     isSample: true,
   },
   {
@@ -647,7 +585,7 @@ export const DEFAULT_SAMPLE_CUSTOMERS: AdminSampleCustomer[] = [
     phone: '081700040404',
     city: 'Yogyakarta',
     joinedAt: hoursAgo(95),
-    notes: 'Pelanggan Mobil & Jasa Desain (data contoh)',
+    notes: 'Pelanggan Mobil (data contoh)',
     isSample: true,
   },
 ];

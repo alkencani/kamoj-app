@@ -45,6 +45,7 @@ import {
 import { AdminWalletPanel } from './AdminWalletPanel';
 import { AppTheme } from '../hooks/useTheme';
 import {
+  ADMIN_REGION_OPTIONS,
   ADMIN_AUDIT_CATEGORY_LABELS,
   ADMIN_ORDER_STATUS_META,
   ADMIN_ROLE_META,
@@ -55,6 +56,7 @@ import {
   calculateDriverCommission,
   getDriverDisplayedRating,
   getDriverReviewStats,
+  formatAdminRegion,
 } from '../data/admin';
 import { DEFAULT_INDONESIA_TARIFFS, VEHICLE_OPTIONS } from '../data/indonesia';
 import {
@@ -211,7 +213,7 @@ interface AdminDashboardProps {
 
 type UnifiedOrderRow = {
   id: string;
-  source: 'seed' | 'ride' | 'food' | 'design';
+  source: 'seed' | 'ride';
   service: AdminOrderService;
   customerName: string;
   cityOrMeta: string;
@@ -243,24 +245,14 @@ const ADMIN_TABS: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
   { id: 'simulasi', label: 'Simulasi', icon: <Clock className="w-4 h-4" /> },
 ];
 
+const ADMIN_SERVICES: readonly AdminOrderService[] = ['motor', 'mobil', 'kurir'];
+const isAdminService = (service: string): service is AdminOrderService =>
+  ADMIN_SERVICES.includes(service as AdminOrderService);
+
 function mapRideStatus(status: RideOrder['status']): AdminUnifiedOrderStatus {
   if (status === 'selesai') return 'selesai';
   if (status === 'dibatalkan') return 'dibatalkan';
   if (status === 'mencari') return 'baru';
-  return 'diproses';
-}
-
-function mapFoodStatus(status: FoodOrder['status']): AdminUnifiedOrderStatus {
-  if (status === 'selesai') return 'selesai';
-  if (status === 'dibatalkan') return 'dibatalkan';
-  if (status === 'diterima') return 'baru';
-  return 'diproses';
-}
-
-function mapDesignStatus(status: DesignOrder['status']): AdminUnifiedOrderStatus {
-  if (status === 'selesai') return 'selesai';
-  if (status === 'dibatalkan') return 'dibatalkan';
-  if (status === 'menunggu_konfirmasi') return 'baru';
   return 'diproses';
 }
 
@@ -360,7 +352,7 @@ export function AdminDashboard({
   // Regional backend tariff editor state
   const [newTariffRegionCode, setNewTariffRegionCode] = useState('jakarta');
   const [newTariffRegionName, setNewTariffRegionName] = useState('Jakarta');
-  const [newTariffService, setNewTariffService] = useState<'motor' | 'mobil' | 'kurir' | 'food'>('motor');
+  const [newTariffService, setNewTariffService] = useState<'motor' | 'mobil' | 'kurir'>('motor');
   const [newTariffBase, setNewTariffBase] = useState('6000');
   const [newTariffPerKm, setNewTariffPerKm] = useState('2800');
   const [newTariffMin, setNewTariffMin] = useState('10000');
@@ -467,7 +459,6 @@ export function AdminDashboard({
 
   // Tariff editor state
   const [draftTariffs, setDraftTariffs] = useState<RegionTariffTable>(defaultTariffs);
-  const [draftFoodFee, setDraftFoodFee] = useState(String(foodServiceFee));
   const [draftFareStepMotor, setDraftFareStepMotor] = useState(String(fareBidSteps.motor));
   const [draftFareStepKurir, setDraftFareStepKurir] = useState(String(fareBidSteps.kurir));
   const [draftFareStepMobil, setDraftFareStepMobil] = useState(String(fareBidSteps.mobil));
@@ -477,12 +468,11 @@ export function AdminDashboard({
 
   React.useEffect(() => {
     setDraftTariffs(defaultTariffs);
-    setDraftFoodFee(String(foodServiceFee));
     setDraftFareStepMotor(String(fareBidSteps.motor));
     setDraftFareStepKurir(String(fareBidSteps.kurir));
     setDraftFareStepMobil(String(fareBidSteps.mobil));
     setDraftCommissionPercent(String(appCommissionPercent));
-  }, [defaultTariffs, foodServiceFee, fareBidSteps, appCommissionPercent]);
+  }, [defaultTariffs, fareBidSteps, appCommissionPercent]);
 
   const pendingApplicationsCount = useMemo(
     () => apiApplications.filter((a) => a.status === 'menunggu').length,
@@ -537,10 +527,10 @@ export function AdminDashboard({
       setApiAdminTeam(team.admins);
       setApiDrivers(dr.drivers);
       setApiApplications(ap.applications);
-      setApiOrders(or.orders);
-      setApiTariffs(tr.tariffs);
+      setApiOrders(or.orders.filter((order) => isAdminService(order.service_type)));
+      setApiTariffs(tr.tariffs.filter((tariff) => isAdminService(tariff.service_type)));
       setApiProducts(pr.products);
-      setApiPromos(pm.promos);
+      setApiPromos(pm.promos.filter((promo) => isAdminService(promo.service_scope)));
       setApiPayments(py.payments);
       setApiAuditLogs(al.logs);
     } catch (err) {
@@ -560,7 +550,7 @@ export function AdminDashboard({
         type: reportType,
       });
       setReportSummary(res.summary);
-      setReportOrders(res.orders);
+      setReportOrders(res.orders.filter((order) => isAdminService(order.service_type)));
       setReportDrivers(res.drivers);
       setReportPayments(res.payments);
     } catch (err) {
@@ -600,45 +590,9 @@ export function AdminDashboard({
       notes: r.cancelReason,
     }));
 
-    const fromFood: UnifiedOrderRow[] = foodOrders.map((f) => ({
-      id: f.id,
-      source: 'food',
-      service: 'food',
-      customerName: 'Pengguna Aplikasi',
-      cityOrMeta: `${f.regionName} · Order lokal`,
-      detail: `${f.restaurantName} · ${f.items.reduce((s, i) => s + i.quantity, 0)} item`,
-      amountLabel: formatRupiah(f.total),
-      numericAmount: f.total,
-      paymentLabel: f.paymentMethod.toUpperCase(),
-      status: mapFoodStatus(f.status),
-      createdAt: f.createdAt,
-      driverName: f.driverName,
-      notes: f.note,
-    }));
-
-    const fromDesign: UnifiedOrderRow[] = designOrders.map((d) => ({
-      id: d.id,
-      source: 'design',
-      service: d.kind,
-      customerName: d.customerName,
-      cityOrMeta: `${d.categoryLabel} · Order lokal`,
-      detail: d.title,
-      amountLabel: d.priceLabel,
-      numericAmount: d.numericPrice || 0,
-      paymentLabel:
-        d.paymentStatus === 'paid_simulasi'
-          ? 'QRIS (SIMULASI)'
-          : d.paymentMethod === 'tunai'
-            ? 'TUNAI (SIMULASI)'
-            : 'SIMULASI',
-      status: mapDesignStatus(d.status),
-      createdAt: d.createdAt,
-      notes: d.notes || (d.deadline ? `Deadline: ${d.deadline}` : ''),
-      buyerEmail: d.buyerEmail,
-      digitalDelivery: d.digitalDelivery,
-    }));
-
-    const fromSeed: UnifiedOrderRow[] = seedOrders.map((s) => ({
+    const fromSeed: UnifiedOrderRow[] = seedOrders.filter((s) =>
+      s.service === 'motor' || s.service === 'mobil' || s.service === 'kurir'
+    ).map((s) => ({
       id: s.id,
       source: 'seed',
       service: s.service,
@@ -654,10 +608,10 @@ export function AdminDashboard({
       notes: s.notes,
     }));
 
-    return [...fromRides].sort(
+    return [...fromRides, ...fromSeed].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [rideOrders, foodOrders, designOrders, seedOrders]);
+  }, [rideOrders, seedOrders]);
 
   const digitalDeliveryStats = useMemo(() => {
     const withDelivery = designOrders.filter((d) => Boolean(d.digitalDelivery));
@@ -857,16 +811,13 @@ export function AdminDashboard({
     };
 
     for (const o of unifiedOrders) {
-      const designMatch = o.source === 'design' ? designOrders.find((d) => d.id === o.id) : undefined;
       const custEmail =
         o.digitalDelivery?.recipientEmail ||
         o.buyerEmail ||
-        (o.source === 'ride' || o.source === 'food' ? currentUserProfile?.email || '' : '');
-      const custPhone =
-        designMatch?.contact ||
-        (o.source === 'ride' || o.source === 'food' ? currentUserProfile?.phone || '' : '');
+        (o.source === 'ride' ? currentUserProfile?.email || '' : '');
+      const custPhone = o.source === 'ride' ? currentUserProfile?.phone || '' : '';
       const custName =
-        (o.source === 'ride' || o.source === 'food') && currentUserProfile?.name
+        o.source === 'ride' && currentUserProfile?.name
           ? currentUserProfile.name
           : o.customerName;
       pushOrderToCustomer(
@@ -880,7 +831,7 @@ export function AdminDashboard({
     }
 
     return Array.from(map.values()).sort((a, b) => b.totalSpend - a.totalSpend);
-  }, [unifiedOrders, designOrders, currentUserProfile]);
+  }, [unifiedOrders, currentUserProfile]);
 
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
@@ -941,15 +892,11 @@ export function AdminDashboard({
     const simulatedRevenue = unifiedOrders
       .filter((o) => o.status !== 'dibatalkan')
       .reduce((sum, o) => sum + o.numericAmount, 0);
-    const activeProducts =
-      designCatalog.filter((d) => d.active !== false).length +
-      ebookCatalog.filter((e) => e.active !== false).length +
-      videoCatalog.filter((v) => v.active !== false).length;
-    const outOfStockCount =
-      designCatalog.filter((d) => d.stock === 0).length +
-      ebookCatalog.filter((e) => e.stock === 0).length +
-      videoCatalog.filter((v) => v.stock === 0).length;
-    const activePromos = promos.filter((p) => p.active).length;
+    const activeProducts = 3;
+    const outOfStockCount = 0;
+    const activePromos = promos.filter(
+      (p) => p.active && p.services.every((service) => isAdminService(service))
+    ).length;
     const activeAdmins = apiAdminTeam.filter((a) => a.is_active).length;
 
     return {
@@ -962,17 +909,13 @@ export function AdminDashboard({
       activePromos,
       activeAdmins,
     };
-  }, [unifiedOrders, drivers, designCatalog, ebookCatalog, videoCatalog, promos, apiAdminTeam]);
+  }, [unifiedOrders, drivers, promos, apiAdminTeam]);
 
   const handleChangeOrderStatus = (row: UnifiedOrderRow, nextStatus: AdminUnifiedOrderStatus) => {
     if (row.source === 'seed') {
       onUpdateSeedOrderStatus(row.id, nextStatus);
-    } else if (row.source === 'ride') {
-      onUpdateRideOrderStatus(row.id, nextStatus);
-    } else if (row.source === 'food') {
-      onUpdateFoodOrderStatus(row.id, nextStatus);
     } else {
-      onUpdateDesignOrderStatus(row.id, nextStatus);
+      onUpdateRideOrderStatus(row.id, nextStatus);
     }
     setSelectedOrder((prev) => (prev && prev.id === row.id ? { ...prev, status: nextStatus } : prev));
     onLogAdminAction(
@@ -1456,9 +1399,9 @@ export function AdminDashboard({
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                     {[
                       {
-                        label: 'Pendapatan Dibayar (Backend)',
-                        value: formatRupiah(apiOverview.revenuePaid || 0),
-                        sub: `${apiOverview.totalOrders || 0} order (${apiOverview.activeOrders || 0} aktif)`,
+                        label: 'Order Transportasi (Backend)',
+                        value: String(apiOrders.length),
+                        sub: `${apiOrders.filter((order) => order.status !== 'dibatalkan').length} aktif/selesai · Motor, Mobil, Kurir`,
                       },
                       {
                         label: 'Mitra Driver / Kurir',
@@ -1508,9 +1451,9 @@ export function AdminDashboard({
                       sub: 'Riwayat transaksi',
                     },
                     {
-                      label: 'Katalog Digital Aktif',
-                      value: String(apiProducts.length || metrics.activeProducts),
-                      sub: `${apiPromos.length || metrics.activePromos} promo · komisi ${appCommissionPercent}%`,
+                      label: 'Layanan Aktif',
+                      value: String(metrics.activeProducts),
+                      sub: `Motor, Mobil & Kurir · ${apiPromos.length || metrics.activePromos} promo`,
                     },
                   ].map((card) => (
                     <div
@@ -1534,7 +1477,7 @@ export function AdminDashboard({
                         Ringkasan Pendapatan &amp; Order per Layanan (Simulasi)
                       </h2>
                       <p className="text-[11px] text-white/50">
-                        Menghitung order berstatus non-dibatalkan dari seluruh layanan KamOjek.
+                        Menghitung order berstatus non-dibatalkan untuk Motor, Mobil, dan Kurir.
                       </p>
                     </div>
                     <button
@@ -1660,10 +1603,10 @@ export function AdminDashboard({
                     <div className="px-4 py-3 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-sm font-extrabold text-white">
-                          Order Semua Layanan (Backend Live · {apiOrders.length})
+                          Order Transportasi (Backend Live · {apiOrders.length})
                         </h2>
                         <p className="text-[11px] text-white/55">
-                          Motor, Mobil, Kurir, Food, Desain &amp; Produk. Ubah status langsung tersimpan di database &amp; audit log.
+                          Motor, Mobil, dan Kurir. Ubah status langsung tersimpan di database &amp; audit log.
                         </p>
                       </div>
                       <button
@@ -3001,7 +2944,7 @@ export function AdminDashboard({
       {tab === 'rating' && (
         <div className="space-y-3">
           <h2 className="text-lg font-bold">Rating &amp; Ulasan</h2>
-          {backendReviews.length === 0 && <div className="bg-white rounded-xl p-4 text-sm"><span className="text-xs font-bold text-amber-600">Contoh</span><div>⭐⭐⭐⭐⭐ Driver ramah, perjalanan nyaman.</div><div className="text-slate-500">Belum ada data ulasan asli dari database.</div></div>}
+          {backendReviews.length === 0 && <div className="bg-white rounded-xl p-4 text-sm text-slate-500">Belum ada data ulasan asli dari database.</div>}
           {backendReviews.filter((r:any)=>archivedKeys.includes('review:'+r.id)===false).map((r:any)=>(<div key={r.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-xl p-4 text-sm shadow-sm flex justify-between gap-3"><div><div className="font-bold">{r.passenger_name||'Penumpang'} → {r.driver_name||'Driver/Kurir'} · {'⭐'.repeat(Number(r.rating)||0)}</div><div>{r.comment||'-'}</div><div className="text-slate-500">Order {r.order_id} · {r.created_at?new Date(r.created_at).toLocaleString('id-ID'):''}</div></div><button onClick={()=>{if(window.confirm('Hapus ulasan ini dari tampilan? Database tetap menyimpan (soft delete).'))void archiveAdmin('review',[String(r.id)]);}} className="text-red-600 font-bold">Hapus</button><button onClick={async()=>{const rating=Number(window.prompt('Bintang 1-5',String(r.rating))||r.rating); const comment=window.prompt('Komentar',r.comment||'')||r.comment||''; await kamojekApi.adminEditReview(String(r.id),rating,comment); await refreshBackendAdminData();}} className="text-blue-600 dark:text-blue-400 font-bold">Edit</button></div>))}
         </div>
       )}
@@ -3271,14 +3214,13 @@ export function AdminDashboard({
                         Tarif Default Indonesia (Lokal)
                       </h2>
                       <p className="text-xs text-white/55 mt-0.5">
-                        Dipakai untuk Motor, Mobil, Kurir, dan Food bila kota belum punya tarif khusus. Belum terhubung backend.
+                        Dipakai untuk Motor, Mobil, dan Kurir bila kota belum punya tarif khusus. Belum terhubung backend.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
                         setDraftTariffs(DEFAULT_INDONESIA_TARIFFS);
-                        setDraftFoodFee('2000');
                         setDraftFareStepMotor('1000');
                         setDraftFareStepKurir('1000');
                         setDraftFareStepMobil('2000');
@@ -3339,21 +3281,8 @@ export function AdminDashboard({
                   </div>
 
                   <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pt-3 border-t border-white/[0.07]">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
-                      <label className="block space-y-1">
-                        <span className="text-xs font-semibold text-white/80">
-                          Biaya layanan Food (Rp)
-                        </span>
-                        <input
-                          type="number"
-                          min="0"
-                          value={draftFoodFee}
-                          onChange={(e) => setDraftFoodFee(e.target.value)}
-                          className="w-full min-h-[42px] px-3 rounded-xl bg-[#262626] border border-white/[0.08] text-sm font-bold text-white tabular-nums focus:outline-none focus:border-[#E51E2B]"
-                        />
-                      </label>
-
-                      <div className="space-y-1.5 sm:col-span-2 lg:col-span-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+                      <div className="space-y-1.5">
                         <div className="text-xs font-semibold text-white/80">
                           Langkah tawar +/- (Rp)
                         </div>
@@ -3442,7 +3371,6 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => {
-                        const fee = Math.max(0, Number(draftFoodFee) || 0);
                         const parseStep = (raw: string) => {
                           const cleaned = raw.trim().replace(/[.,_\s]/g, '');
                           const val = cleaned ? Number(cleaned) : NaN;
@@ -3476,7 +3404,7 @@ export function AdminDashboard({
                         setDraftCommissionPercent(String(normalizedCommission));
                         onSaveDefaultTariffs(
                           draftTariffs,
-                          Math.round(fee),
+                          foodServiceFee,
                           nextSteps,
                           normalizedCommission
                         );
@@ -3494,22 +3422,12 @@ export function AdminDashboard({
                                 isActive: true,
                               })
                             ),
-                            kamojekApi.adminSaveTariff({
-                              regionCode: 'indonesia',
-                              regionName: 'Indonesia (Default)',
-                              serviceType: 'food',
-                              baseFare: draftTariffs.motor.baseFare,
-                              perKmRate: draftTariffs.motor.perKmRate,
-                              minFare: draftTariffs.motor.minFare,
-                              serviceFee: Math.round(fee),
-                              isActive: true,
-                            }),
                           ]).then(() => void refreshBackendAdminData());
                         }
                         onLogAdminAction(
                           'tarif',
                           'Simpan Tarif, Langkah Tawar & Potongan',
-                          `Food fee ${formatRupiah(Math.round(fee))} · Motor ${formatRupiah(stepMotor)} · Kurir ${formatRupiah(stepKurir)} · Mobil ${formatRupiah(stepMobil)} · Potongan ${normalizedCommission}%`
+                          `Motor ${formatRupiah(stepMotor)} · Kurir ${formatRupiah(stepKurir)} · Mobil ${formatRupiah(stepMobil)} · Potongan ${normalizedCommission}%`
                         );
                         flashNotice(
                           `Tarif, langkah tawar (Motor ${formatRupiah(stepMotor)}, Kurir ${formatRupiah(stepKurir)}, Mobil ${formatRupiah(stepMobil)}) & potongan (${normalizedCommission}%) tersimpan.`
@@ -3553,7 +3471,7 @@ export function AdminDashboard({
                         Tarif Wilayah / Kota &amp; Layanan (Backend Live · {apiTariffs.length})
                       </h3>
                       <p className="text-xs text-white/55 mt-0.5">
-                        Atur tarif khusus per wilayah/kota di server backend (Motor, Mobil, Kurir, Food).
+                        Atur tarif khusus per wilayah/kota di server backend (Motor, Mobil, dan Kurir).
                       </p>
                     </div>
 
@@ -3580,38 +3498,35 @@ export function AdminDashboard({
                       className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs items-end"
                     >
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-white/60">Kode Wilayah</span>
-                        <input
-                          required
+                        <span className="text-[11px] text-white/60">Wilayah</span>
+                        <select
                           value={newTariffRegionCode}
-                          onChange={(e) => setNewTariffRegionCode(e.target.value)}
-                          placeholder="jakarta"
+                          onChange={(e) => {
+                            const region = ADMIN_REGION_OPTIONS.find((option) => option.code === e.target.value);
+                            if (region) {
+                              setNewTariffRegionCode(region.code);
+                              setNewTariffRegionName(region.name);
+                            }
+                          }}
                           className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#262626] border border-white/10 text-white"
-                        />
-                      </label>
-                      <label className="block space-y-1">
-                        <span className="text-[11px] text-white/60">Nama Kota</span>
-                        <input
-                          required
-                          value={newTariffRegionName}
-                          onChange={(e) => setNewTariffRegionName(e.target.value)}
-                          placeholder="Jakarta"
-                          className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#262626] border border-white/10 text-white"
-                        />
+                        >
+                          {ADMIN_REGION_OPTIONS.map((region) => (
+                            <option key={region.code} value={region.code}>{region.label}</option>
+                          ))}
+                        </select>
                       </label>
                       <label className="block space-y-1">
                         <span className="text-[11px] text-white/60">Layanan</span>
                         <select
                           value={newTariffService}
                           onChange={(e) =>
-                            setNewTariffService(e.target.value as 'motor' | 'mobil' | 'kurir' | 'food')
+                            setNewTariffService(e.target.value as 'motor' | 'mobil' | 'kurir')
                           }
                           className="w-full min-h-[38px] px-2.5 rounded-lg bg-[#262626] border border-white/10 text-white"
                         >
                           <option value="motor">Motor</option>
                           <option value="mobil">Mobil</option>
                           <option value="kurir">Kurir</option>
-                          <option value="food">Food</option>
                         </select>
                       </label>
                       <label className="block space-y-1">
@@ -3645,7 +3560,7 @@ export function AdminDashboard({
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-white/60">Fee</span>
+                        <span className="text-[11px] text-white/60">Biaya layanan</span>
                         <input
                           type="number"
                           min="0"
@@ -3678,7 +3593,7 @@ export function AdminDashboard({
                           {apiTariffs.map((t) => (
                             <tr key={t.id} className="hover:bg-white/[0.03]">
                               <td className="py-2 px-3 font-bold text-white">
-                                {t.region_name} <span className="text-white/45 font-mono">({t.region_code})</span>
+                                {formatAdminRegion(t.region_name, t.region_code)}
                               </td>
                               <td className="py-2 px-3 uppercase font-semibold text-white/80">{t.service_type}</td>
                               <td className="py-2 px-3 text-right tabular-nums">{formatRupiah(t.base_fare)}</td>
@@ -3693,50 +3608,6 @@ export function AdminDashboard({
                   </div>
                 )}
 
-                {/* Read-only summary for Desain / Jasa / Ebook / Video */}
-                <div className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-5 space-y-3">
-                  <h3 className="text-sm font-extrabold text-white">
-                    
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setTab('desain')}
-                      className="text-left rounded-xl bg-[#222222] hover:bg-[#2A2A2A] p-3.5 space-y-1 transition-colors"
-                    >
-                      <div className="text-white/55">Produk Desain ({designCatalog.length})</div>
-                      <div className="font-extrabold text-white tabular-nums">
-                        {formatRupiah(Math.min(...designCatalog.map((d) => d.price), 0))} –{' '}
-                        {formatRupiah(Math.max(...designCatalog.map((d) => d.price), 0))}
-                      </div>
-                      <div className="text-[#FF6B74] font-semibold">Ubah harga/promo →</div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('jasa')}
-                      className="text-left rounded-xl bg-[#222222] hover:bg-[#2A2A2A] p-3.5 space-y-1 transition-colors"
-                    >
-                      <div className="text-white/55">Jasa Desain ({designServices.length})</div>
-                      <div className="font-extrabold text-white tabular-nums">
-                        {formatRupiah(Math.min(...designServices.map((s) => s.priceMin), 0))} –{' '}
-                        {formatRupiah(Math.max(...designServices.map((s) => s.priceMax), 0))}
-                      </div>
-                      <div className="text-[#FF6B74] font-semibold">Ubah kisaran/promo →</div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('ebook')}
-                      className="text-left rounded-xl bg-[#222222] hover:bg-[#2A2A2A] p-3.5 space-y-1 transition-colors"
-                    >
-                      <div className="text-white/55">Jual Ebook ({ebookCatalog.length})</div>
-                      <div className="font-extrabold text-white tabular-nums">
-                        {formatRupiah(Math.min(...ebookCatalog.map((e) => e.price), 0))} –{' '}
-                        {formatRupiah(Math.max(...ebookCatalog.map((e) => e.price), 0))}
-                      </div>
-                      <div className="text-[#FF6B74] font-semibold">Ubah harga/promo →</div>
-                    </button>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -3763,7 +3634,7 @@ export function AdminDashboard({
                             discountPercent: '15',
                             maxDiscount: '15000',
                             minOrderAmount: '20000',
-                            serviceScope: 'semua',
+                            serviceScope: 'motor',
                             validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
                             maxQuota: '100',
                             isActive: true,
@@ -3829,12 +3700,9 @@ export function AdminDashboard({
                           }
                           className="min-h-[38px] px-2.5 rounded-lg bg-[#2A2A2A] border border-white/10 text-white"
                         >
-                          <option value="semua">Semua Layanan</option>
                           <option value="motor">Motor</option>
                           <option value="mobil">Mobil</option>
                           <option value="kurir">Kurir</option>
-                          <option value="food">Food</option>
-                          <option value="desain">Desain</option>
                         </select>
                         <input
                           type="number"
@@ -3996,7 +3864,7 @@ export function AdminDashboard({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {promos.map((p) => (
+                  {promos.filter((p) => p.services.every((service) => isAdminService(service))).map((p) => (
                     <article
                       key={p.id}
                       className="rounded-2xl bg-[#1A1A1A] border border-white/[0.07] p-4 space-y-3"
