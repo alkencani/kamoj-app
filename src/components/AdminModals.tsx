@@ -50,12 +50,6 @@ const ALL_SERVICES: AdminOrderService[] = [
   'motor',
   'mobil',
   'kurir',
-  'food',
-  'jual_desain',
-  'jasa_desain',
-  'jual_ebook',
-  'jual_video',
-  'jasa_video',
 ];
 
 function ModalFrame({

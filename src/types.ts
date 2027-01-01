@@ -473,13 +473,7 @@ export type AdminUnifiedOrderStatus = 'baru' | 'diproses' | 'selesai' | 'dibatal
 export type AdminOrderService =
   | 'motor'
   | 'mobil'
-  | 'kurir'
-  | 'food'
-  | 'jual_desain'
-  | 'jasa_desain'
-  | 'jual_ebook'
-  | 'jual_video'
-  | 'jasa_video';
+  | 'kurir';
 
 export interface AdminSeedOrder {
   id: string;
